@@ -22,7 +22,7 @@ references (supplied by the builder, not vendored here).
 | `audio/`     | the ABOX port shims + `kxvss` VSS control + `kxyv12vk` |
 | `camera/`    | the kx camera driver modules (SysMMU window, contig heap, power domain, I3C PMIC glue, MFC) |
 | `gpu/`       | Xclipse 920 on mainline amdgpu — IFPO + bring-up **method** (the signed firmware is **not** included) — see `gpu/README.md` |
-| `bluetooth/` | `kxbt` — Bluetooth UART bring-up (4 Mbaud) |
+| `bluetooth/` | `kxbt` — Bluetooth UART bring-up (4 Mbaud); `kxbtlpm` — lets the chip sleep; start scripts — see `bluetooth/README.md` |
 | `usb/`       | OTG: `kxotgdr` (dual role), `kxotgfix`, `kxotgd` (5 V conductor); USB options: `kxusbst`, `kxusbd` |
 | `display/`   | `kxdecon`, `kxblit`, `kxbl` (brightness), `kxvblank` |
 | `power/`     | `kxbatt`, `kxtmu` (thermal), `kxpoweroff` |

@@ -15,7 +15,7 @@ the rest of the hardware.
 
 ## Platform status
 
-State of 23 December 2026, seen on one physical phone with Android running on it:
+State of 23 December 2026 (Bluetooth: 25 December), seen on one physical phone with Android running on it:
 
 | Subsystem | State |
 |---|---|
@@ -24,7 +24,7 @@ State of 23 December 2026, seen on one physical phone with Android running on it
 | Modem | mobile data, calls and SMS work, with Samsung's closed RIL on top |
 | Audio | speaker, earpiece, microphone and call audio work |
 | Camera | photos, zoom and video work with Samsung's camera HAL; slow motion is choppy; the stack is loaded by hand, not at boot |
-| Bluetooth | turns on, firmware at 4 Mbaud; pairing and sound not tested; not loaded at boot |
+| Bluetooth | on at boot, firmware at 4 Mbaud, music to a PC plays without dropouts; headphones, calls and microphone not tested (see `modules/bluetooth/README.md`) |
 | USB | device modes and OTG drives work; hubs and powered adapters not tested |
 | Display | 120 Hz, brightness and panel sleep work; 96 Hz works on the panel but is not connected to Android |
 | Vibration | works |
