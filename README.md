@@ -1,0 +1,84 @@
+# b0s-mainline-6.17
+
+Running **mainline Linux 6.17** on the **Samsung Galaxy S22 Ultra** (Exynos 2200,
+board `b0s`, SM-S908B) — the device tree, the kernel patch series, and the platform
+bring-up modules.
+
+The device tree and patch series are shared with
+[`b0s-mainline-6.17-dts`](https://github.com/hacenbm144-spec/b0s-mainline-6.17-dts);
+this repository is the full-platform home and adds the kernel modules that bring up
+the rest of the hardware.
+
+> **Status: work in progress.** A development tree, not a ROM. Suspend does not work yet. Large parts
+> (the Samsung `cpif`, ABOX, camera and MFC drivers) are described here but not included, so this
+> repository alone does not give you a working phone.
+
+## Platform status
+
+State of 23 December 2026, seen on one physical phone with Android running on it:
+
+| Subsystem | State |
+|---|---|
+| Native boot from S-Boot | works |
+| GPU (Xclipse 920) | works: RADV and Samsung's Vulkan driver; power-off between frames (IFPO) on at boot |
+| Modem | mobile data, calls and SMS work, with Samsung's closed RIL on top |
+| Audio | speaker, earpiece, microphone and call audio work |
+| Camera | photos, zoom and video work with Samsung's camera HAL; slow motion is choppy; the stack is loaded by hand, not at boot |
+| Bluetooth | turns on, firmware at 4 Mbaud; pairing and sound not tested; not loaded at boot |
+| USB | device modes and OTG drives work; hubs and powered adapters not tested |
+| Display | 120 Hz, brightness and panel sleep work; 96 Hz works on the panel but is not connected to Android |
+| Vibration | works |
+| Suspend | does not work |
+
+## What is here
+
+- `patches/`: the kernel patch series 0002-0017 and `SERIES` (apply order and status of each patch).
+- `dtb/`: base board file, kexec payload (both 2+2 cells) and the native S-Boot tree (2+1 cells).
+- `docs/`: S-Boot device-tree ABI, native boot notes.
+- `modules/`: platform modules per subsystem. `modules/build.sh` builds the stand-alone ones.
+
+Boot with `cpuidle.off=1`: see `docs/NATIVE-BOOT-NOTES.md`.
+
+## Scope, provenance, and what is deliberately absent
+
+This repository contains source only: original work, and code or data derived from GPL and MIT sources:
+
+- **No Samsung binaries, no firmware, no vendor images, no device identity** (EFS/IMEI).
+- The GPU boots via the *method* (`kxgpuboot`), **not** by redistributing any signed
+  firmware image.
+- Where a module ports Samsung GPL code (for example the modem `cpif`), what is
+  published is the **port delta and the device glue**, under GPL-2.0, with provenance
+  noted — not a wholesale copy of a vendor kernel tree.
+
+`tools_sanitize.py --verify` checks for private identifiers and host paths before a push.
+
+## Credits
+
+The Exynos 2200 SoC infrastructure this builds on — `exynos2200.dtsi`,
+`exynos2200-pinctrl.dtsi`, and the `g0s` (Galaxy S22+) reference board — is upstream
+work by **Ivaylo Ivanov** (2025). Both device trees derive from `exynos2200-g0s.dts`
+via `#include`. Taken or derived from others:
+
+- Samsung GPL kernel source: power-domain register sequences (`modules/camera/kx*_tbl.h`), brightness
+  commands and table (`kxbl.c`), and register values and sequences named in the file headers.
+- Stock b0s device tree: the node contents in `modules/audio/*.dts` and `modules/modem/kxcp-ov.dts`.
+- AMD: `amdgpu_xclipse_ih.c` and `amdgpu_xclipse_gih.h` (see `modules/gpu/README.md`).
+- [JeyKul/s22u-mainline](https://github.com/JeyKul/s22u-mainline), a separate 7.3 port to the same phone:
+  the idea behind `amdgpu_xclipse_compat.c`.
+- André Draszik: patch 0011 is a backport of his mainline fix.
+
+## AI assistance disclosure
+
+This work was developed with substantial assistance from AI coding assistants —
+**Anthropic's Claude** and **DeepSeek** — across kernel-module experimentation,
+register and firmware analysis, documentation, and repository assembly. For most of this
+work, Claude also ran commands, builds and tests on the phone through tools on the author's PC, under his
+direction. Every claim about this device comes from running code on a physical Galaxy S22 Ultra. The AI proposed; the hardware decided; wrong
+proposals were corrected rather than edited out. Every commit carries a human
+`Signed-off-by:` (hacenbm144), who reviewed the content, tested it on hardware, and
+is responsible for it; AI-assisted commits also carry an `Assisted-by:` trailer.
+
+## License
+
+GPL-2.0-only. See [LICENSE](LICENSE). The device trees, patches, and kernel modules
+are derivative works of the Linux kernel and carry the same terms.

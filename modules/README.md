@@ -1,0 +1,38 @@
+# modules/
+
+Out-of-tree kernel modules and device glue that bring up the b0s platform on
+mainline Linux 6.17, beyond the device tree and patch series in the repository
+root.
+
+**Provenance policy.** This tree contains **original source, and code or data derived from
+open source (MIT/GPL)**, source-only. Where a subsystem wraps Samsung GPL,
+AOSP, or other vendor code (the modem `cpif` stack, the ABOX sound driver, the
+Cirrus `cs40l26` haptics driver, camera dma-buf/heap helpers), the **vendor source
+itself is not redistributed here** — only the kx-authored shim and glue are
+published, and the port is described in each subsystem's notes. Vendor GPL source
+is available from Samsung's Open Source Release Center. **No signed firmware images,
+no binaries, no device identity.**
+
+Each module builds against a mainline 6.17 tree plus the vendor headers it
+references (supplied by the builder, not vendored here).
+
+| Subsystem | What is here |
+|---|---|
+| `modem/`     | the `cpif` port shim + overlay/compat glue + `service.sh` start-order — see `PORT.md` |
+| `audio/`     | the ABOX port shims + `kxvss` VSS control + `kxyv12vk` |
+| `camera/`    | the kx camera driver modules (SysMMU window, contig heap, power domain, I3C PMIC glue, MFC) |
+| `gpu/`       | Xclipse 920 on mainline amdgpu — IFPO + bring-up **method** (the signed firmware is **not** included) — see `gpu/README.md` |
+| `bluetooth/` | `kxbt` — Bluetooth UART bring-up (4 Mbaud) |
+| `usb/`       | OTG: `kxotgdr` (dual role), `kxotgfix`, `kxotgd` (5 V conductor); USB options: `kxusbst`, `kxusbd` |
+| `display/`   | `kxdecon`, `kxblit`, `kxbl` (brightness), `kxvblank` |
+| `power/`     | `kxbatt`, `kxtmu` (thermal), `kxpoweroff` |
+| `haptics/`   | `kxovhap` glue only — the Cirrus `cs40l26` vendor driver is **not** included |
+
+`build.sh` builds one stand-alone module, for example:
+
+```sh
+KDIR=~/linux-6.17 KOUT=~/kout modules/build.sh display/kxdecon
+```
+
+The modem, audio and MFC files are glue for the Samsung drivers named above and do not build alone.
+`usb/kxotgd.c` and `usb/kxusbd.c` are user-space programs.

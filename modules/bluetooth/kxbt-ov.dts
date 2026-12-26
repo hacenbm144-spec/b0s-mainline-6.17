@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-2.0
+/dts-v1/;
+/plugin/;
+
+/* b0s 6.17: UART1 (PERIC1 UART_BT) for the BCM4389 Bluetooth core. Applied at runtime by kxbt.ko.
+ * No phandles into the base DT: kxbt.ko reads the real UART clock rate and patches it into clock-frequency
+ * (marker 0xC10CC10C). No child node, so samsung_tty exposes a plain /dev/ttySACn for Samsung's Bluetooth HAL. */
+&{/soc} {
+	kxbt_clk: kxbt-uart-clk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <0xC10CC10C>;
+	};
+
+	kxbt_uart: serial@10840000 {
+		compatible = "google,gs101-uart";
+		reg = <0x0 0x10840000 0x0 0x100>;
+		clocks = <&kxbt_clk>, <&kxbt_clk>;
+		clock-names = "uart", "clk_uart_baud0";
+		interrupts = <0 674 4 0>;
+		samsung,uart-fifosize = <256>;
+		status = "okay";
+	};
+};

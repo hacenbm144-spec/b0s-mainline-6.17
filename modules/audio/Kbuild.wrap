@@ -1,0 +1,16 @@
+# b0s mainline 6.17: Samsung ABOX v4 (Exynos 2200 audio DSP) out-of-tree as one module
+KXDEFS := -DKX_B0S_617=1 -DCONFIG_SOC_S5E9925=1 -DCONFIG_SND_SOC_SAMSUNG_ABOX=1 -DCONFIG_SND_SOC_SAMSUNG_ABOX_V4=1 \
+	-DCONFIG_SND_SOC_SAMSUNG_ABOX_VERSION=0x40001 -DCONFIG_SND_SOC_SAMSUNG_ABOX_UDMA=1 \
+	-DCONFIG_SND_SOC_SAMSUNG_ABOX_SRAM_SIZE=0x40000 -DCONFIG_SND_SOC_SAMSUNG_ABOX_DRAM_SIZE=0x2800000 \
+	-DCONFIG_EXYNOS_IMGLOADER=1 -DCONFIG_EXYNOS_S2MPU=1 -DCONFIG_EXYNOS_PMU_IF=1 -DCONFIG_EXYNOS_PM_QOS=1
+ccflags-y += $(KXDEFS) -I$(src) -I$(src)/kxinc -include $(src)/kx617_compat.h \
+	-Wno-error -ferror-limit=0 -Wno-unused-but-set-variable -Wno-unused-variable -Wno-unused-function \
+	-Wno-missing-prototypes -Wno-missing-declarations -Wno-strict-prototypes -Wno-implicit-fallthrough \
+	-Wno-unused-const-variable -Wno-sometimes-uninitialized -Wno-enum-conversion -Wno-format \
+	-Wno-pointer-to-int-cast -Wno-int-to-pointer-cast
+obj-m += abox.o
+abox-y := abox_soc_4.o abox_soc.o abox_cmpnt.o abox_udma.o abox_gic.o \
+	abox_util.o abox_dbg.o abox_dump.o abox_log.o abox_main.o abox_core.o abox_rdma.o \
+	abox_wdma.o abox_if.o abox_effect.o abox_vss.o abox_failsafe.o \
+	abox_vdma.o abox_msg.o abox_ipc.o abox_qos.o abox_ion.o abox_tplg.o \
+	abox_dma.o abox_pci.o abox_shm.o abox_atune.o abox_proc.o abox_oem.o kx_abox_shim.o kx_abox_smmu.o kx_cmu_aud.o imgloader.o
