@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m := kxgnss.o
+kxgnss-y := kx_gnss_shim.o gnss_mbox.o gnss_main.o gnss_io_device.o gnss_keplerctl_device.o gnss_link_device_shmem.o gnss_link_device_memory.o pmu-gnss.o gnss_utils.o
+ccflags-y += -include $(src)/kx_gnss.h -I$(src) -I$(src)/include -Wno-error -Wno-missing-prototypes -Wno-missing-declarations -Wno-unused-variable -Wno-unused-function

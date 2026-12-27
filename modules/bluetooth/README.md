@@ -11,7 +11,8 @@ found no Bluetooth chip. With the files here, Samsung's own Bluetooth HAL (not i
 | Music to a Windows PC (A2DP, SBC 44.1 kHz) | works: steady level, no dropouts in a 30 s tone |
 | Wi-Fi connected at the same time | works, not tested under heavy Wi-Fi traffic |
 | Chip may sleep while idle (`kxbtlpm`) | works, power saving not measured |
-| Real headphones, calls, microphone | not tested |
+| Mobile calls over AirPods (27 December) | works, needs the fixes in `../audio/bt-call/` |
+| Music to headphones, microphone outside calls | not tested |
 
 ## Files
 

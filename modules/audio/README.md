@@ -11,6 +11,7 @@ cellular call.
   correctly).
 - `kxvss/kxvss.c` — VSS control (the piece that carried call voice).
 - `kxyv12vk.c` — YV12 helper.
+- `bt-call/` — what was needed for call audio over Bluetooth.
 - `gen_abox_ov.py`, `gen_audio_ov.py`, `abox.dts`, `audio.dts`, `Kbuild.wrap` —
   overlay generation and build glue.
 

@@ -25,7 +25,8 @@ references (supplied by the builder, not vendored here).
 | `bluetooth/` | `kxbt` — Bluetooth UART bring-up (4 Mbaud); `kxbtlpm` — lets the chip sleep; start scripts — see `bluetooth/README.md` |
 | `usb/`       | OTG: `kxotgdr` (dual role), `kxotgfix`, `kxotgd` (5 V conductor); USB options: `kxusbst`, `kxusbd` |
 | `display/`   | `kxdecon`, `kxblit`, `kxbl` (brightness), `kxvblank` |
-| `power/`     | `kxbatt`, `kxtmu` (thermal), `kxpoweroff` |
+| `power/`     | `kxbatt`, `kxtmu` (thermal), `kxpoweroff`, `kxdsu` (shared CPU cache clock), see `power/README.md` |
+| `gnss/`      | GPS: shim and patch script for Samsung's `gnssif`, which is **not** included, see `gnss/README.md` |
 | `haptics/`   | `kxovhap` glue only — the Cirrus `cs40l26` vendor driver is **not** included |
 
 `build.sh` builds one stand-alone module, for example:
@@ -34,5 +35,5 @@ references (supplied by the builder, not vendored here).
 KDIR=~/linux-6.17 KOUT=~/kout modules/build.sh display/kxdecon
 ```
 
-The modem, audio and MFC files are glue for the Samsung drivers named above and do not build alone.
+The modem, audio, GNSS and MFC files are glue for the Samsung drivers named above and do not build alone.
 `usb/kxotgd.c` and `usb/kxusbd.c` are user-space programs.
