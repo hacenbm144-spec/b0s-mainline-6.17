@@ -35,7 +35,7 @@ every case works:
 
 ## What is here
 
-- `patches/`: the kernel patch series 0002-0017 and `SERIES` (apply order and status of each patch).
+- `patches/`: the kernel patch series 0002-0022 and `SERIES` (apply order and status of each patch).
 - `dtb/`: base board file, kexec payload (both 2+2 cells) and the native S-Boot tree (2+1 cells).
 - `docs/`: S-Boot device-tree ABI, native boot notes.
 - `modules/`: platform modules per subsystem. `modules/build.sh` builds the stand-alone ones.
@@ -69,6 +69,9 @@ via `#include`. Taken or derived from others:
 - [JeyKul/s22u-mainline](https://github.com/JeyKul/s22u-mainline), a separate 7.3 port to the same phone:
   the idea behind `amdgpu_xclipse_compat.c`.
 - André Draszik: patch 0011 is a backport of his mainline fix.
+- Youngmin Nam: patches 0018 and 0019, pin bank fixes for Exynos 2200
+  ([v3 on the mailing list](https://lore.kernel.org/all/20251202093613.852109-3-youngmin.nam@samsung.com/)).
+- Stephen Smalley: patches 0020 to 0022 are backports of his SELinux fixes.
 
 ## AI assistance disclosure
 

@@ -1,0 +1,113 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Youngmin Nam <youngmin.nam@samsung.com>
+Date: Tue, 2 Dec 2025 18:36:09 +0900
+Subject: [PATCH 19/22] pinctrl: samsung: fix incorrect pin-bank entries on
+ Exynos2200/7885/8890/8895
+
+This patch corrects wrong pin bank table definitions for 4 SoCs based on
+their TRMs.
+
+Exynos2200
+- gpq0/1/2 were using EXYNOS_PIN_BANK_EINTN(), which implies a
+  'bank_type_off' layout (.fld_width = {4,1,2,2,2,2}).
+- Per the SoC TRM these banks must use the 'alive' layout
+  (.fld_width = {4,1,4,4}).
+- Switch them to EXYNOS9_PIN_BANK_EINTN(exynos9_bank_type_alive, ...).
+
+Exynos7885
+- etc0, etc1: update bank type to match the SoC TRM.
+- gpq0 is a non-wakeup interrupt bank; change EINTW -> EINTN accordingly.
+
+Exynos8890
+- Per the SoC TRM, rename bank ect0 to gpb3 and mark it as
+  a non-external interrupt bank.
+- gpi1, gpi2: update bank type to match the SoC TRM.
+  exynos8895_bank_type_off (.fld_width = {4,1,2,3,2,2}) ->
+  exynos5433_bank_type_off (.fld_width = {4,1,2,4,2,2})
+- Per the SoC TRM, mark etc1 as a non-external interrupt bank.
+- apply lower case style for hex numbers.
+
+Exynos8895
+- gpa4 is a non-wakeup interrupt bank per the SoC TRM.
+  change EINTW -> EINTN. (The bank_type itself was correct and is kept
+  unchanged.)
+- apply lower case style for hex numbers.
+
+This aligns the pin-bank tables with the documented bitfield layouts and
+wakeup domains. No DT/ABI change.
+
+Signed-off-by: Youngmin Nam <youngmin.nam@samsung.com>
+Reviewed-by: Sam Protsenko <semen.protsenko@linaro.org>
+Reviewed-by: Ivaylo Ivanov <ivo.ivanov.ivanov1@gmail.com>
+Tested-by: Sam Protsenko <semen.protsenko@linaro.org>
+[backported to 6.17: the Exynos8890 tables are left out, 6.17 does not have that SoC.
+ Not merged upstream on 28 December 2026.]
+Link: https://lore.kernel.org/all/20251202093613.852109-3-youngmin.nam@samsung.com/
+---
+ .../pinctrl/samsung/pinctrl-exynos-arm64.c    | 20 +++++++++----------
+ 1 file changed, 10 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/pinctrl/samsung/pinctrl-exynos-arm64.c b/drivers/pinctrl/samsung/pinctrl-exynos-arm64.c
+index c905192..c5fc35f 100644
+--- a/drivers/pinctrl/samsung/pinctrl-exynos-arm64.c
++++ b/drivers/pinctrl/samsung/pinctrl-exynos-arm64.c
+@@ -86,9 +86,9 @@ static const struct samsung_pin_bank_data exynos2200_pin_banks0[] __initconst =
+ 	EXYNOS9_PIN_BANK_EINTW(exynos9_bank_type_alive, 8, 0x40, "gpa2", 0x08),
+ 	EXYNOS9_PIN_BANK_EINTW(exynos9_bank_type_alive, 8, 0x60, "gpa3", 0x0c),
+ 	EXYNOS9_PIN_BANK_EINTW(exynos9_bank_type_alive, 2, 0x80, "gpa4", 0x10),
+-	EXYNOS_PIN_BANK_EINTN(4, 0xa0, "gpq0"),
+-	EXYNOS_PIN_BANK_EINTN(2, 0xc0, "gpq1"),
+-	EXYNOS_PIN_BANK_EINTN(2, 0xe0, "gpq2"),
++	EXYNOS9_PIN_BANK_EINTN(exynos9_bank_type_alive, 4, 0xa0, "gpq0"),
++	EXYNOS9_PIN_BANK_EINTN(exynos9_bank_type_alive, 2, 0xc0, "gpq1"),
++	EXYNOS9_PIN_BANK_EINTN(exynos9_bank_type_alive, 2, 0xe0, "gpq2"),
+ };
+ 
+ /* pin banks of exynos2200 pin-controller - CMGP */
+@@ -759,12 +759,12 @@ const struct samsung_pinctrl_of_match_data exynos7870_of_data __initconst = {
+ 
+ /* pin banks of exynos7885 pin-controller 0 (ALIVE) */
+ static const struct samsung_pin_bank_data exynos7885_pin_banks0[] __initconst = {
+-	EXYNOS_PIN_BANK_EINTN(3, 0x000, "etc0"),
+-	EXYNOS_PIN_BANK_EINTN(3, 0x020, "etc1"),
++	EXYNOS9_PIN_BANK_EINTN(exynos9_bank_type_alive, 3, 0x000, "etc0"),
++	EXYNOS9_PIN_BANK_EINTN(exynos9_bank_type_alive, 3, 0x020, "etc1"),
+ 	EXYNOS9_PIN_BANK_EINTW(exynos9_bank_type_alive, 8, 0x040, "gpa0", 0x00),
+ 	EXYNOS9_PIN_BANK_EINTW(exynos9_bank_type_alive, 8, 0x060, "gpa1", 0x04),
+ 	EXYNOS9_PIN_BANK_EINTW(exynos9_bank_type_alive, 8, 0x080, "gpa2", 0x08),
+-	EXYNOS9_PIN_BANK_EINTW(exynos9_bank_type_alive, 5, 0x0a0, "gpq0", 0x0c),
++	EXYNOS9_PIN_BANK_EINTN(exynos9_bank_type_alive, 5, 0x0a0, "gpq0"),
+ };
+ 
+ /* pin banks of exynos7885 pin-controller 1 (DISPAUD) */
+@@ -1481,7 +1481,7 @@ static const struct samsung_pin_bank_data exynos8895_pin_banks0[] __initconst =
+ 	EXYNOS9_PIN_BANK_EINTW(bank_type_alive, 8, 0x040, "gpa1", 0x04),
+ 	EXYNOS9_PIN_BANK_EINTW(bank_type_alive, 8, 0x060, "gpa2", 0x08),
+ 	EXYNOS9_PIN_BANK_EINTW(bank_type_alive, 8, 0x080, "gpa3", 0x0c),
+-	EXYNOS9_PIN_BANK_EINTW(bank_type_alive, 7, 0x0a0, "gpa4", 0x24),
++	EXYNOS9_PIN_BANK_EINTN(bank_type_alive, 7, 0x0a0, "gpa4"),
+ };
+ 
+ /* pin banks of exynos8895 pin-controller 1 (ABOX) */
+@@ -1529,15 +1529,15 @@ static const struct samsung_pin_bank_data exynos8895_pin_banks7[] __initconst =
+ 	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 3, 0x000, "gpb0", 0x00),
+ 	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 5, 0x020, "gpc0", 0x04),
+ 	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 5, 0x040, "gpc1", 0x08),
+-	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 8, 0x060, "gpc2", 0x0C),
++	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 8, 0x060, "gpc2", 0x0c),
+ 	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 8, 0x080, "gpc3", 0x10),
+ 	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 4, 0x0a0, "gpk0", 0x14),
+ 	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 8, 0x0c0, "gpe5", 0x18),
+-	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 8, 0x0e0, "gpe6", 0x1C),
++	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 8, 0x0e0, "gpe6", 0x1c),
+ 	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 8, 0x100, "gpe2", 0x20),
+ 	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 8, 0x120, "gpe3", 0x24),
+ 	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 8, 0x140, "gpe4", 0x28),
+-	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 4, 0x160, "gpf0", 0x2C),
++	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 4, 0x160, "gpf0", 0x2c),
+ 	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 8, 0x180, "gpe1", 0x30),
+ 	EXYNOS9_PIN_BANK_EINTG(bank_type_off, 2, 0x1a0, "gpg0", 0x34),
+ };
+-- 
+2.53.0
+
