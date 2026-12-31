@@ -1,0 +1,55 @@
+Samsung's MFC driver (GPL-2.0, base/): colour plane position for one-buffer NV12, and CPU cache care for decoded pictures.
+
+--- a/base/mfc_mem.c
++++ b/base/mfc_mem.c
+@@ -461,10 +461,32 @@
+ 			goto err_iovmm;
+ 		}
+ 
++		/* kxmfc r12: plane i is a second handle of plane 0's dma-buf, both mappings start at the brightness plane */
++		if (i > 0 && dpb[index].dmabufs[i] == dpb[index].dmabufs[0]) {
++			unsigned int stride = ctx->raw_buf.stride[0];
++			size_t total = dpb[index].dmabufs[0]->size;
++			size_t off = stride ? rounddown(vb->planes[0].length, stride) : 0;
++
++			pr_info_once("kxmfc r12: %dx%d stride %u lengths %u %u buffer %zu -> colour plane +%#zx\n",
++				     ctx->img_width, ctx->img_height, stride, vb->planes[0].length,
++				     vb->planes[1].length, total, off);
++			if (off < (size_t)stride * ctx->img_height || !off ||
++			    off + (size_t)stride * ALIGN(ctx->img_height, 2) / 2 > total) {
++				mfc_ctx_err("kxmfc r12: no room for the colour plane (stride %u, length %u, buffer %zu)\n",
++					    stride, vb->planes[0].length, total);
++				dpb[index].addr[i] = 0;
++				goto err_iovmm;
++			}
++			dpb[index].addr[i] += off;
++		}
++
+ 		mfc_debug(2, "[IOVMM] index %d buf[%d] fd: %d addr: %#llx\n",
+ 				index, i, dpb[index].fd[i], dpb[index].addr[i]);
+ 	}
+ 
++	/* kxmfc r13: before the chip writes: no dirty line of this buffer may be left in the CPU cache */
++	dma_sync_sgtable_for_device(dev->device, dpb[index].sgt[0], DMA_BIDIRECTIONAL);
++
+ 	dpb[index].paddr = page_to_phys(sg_page(dpb[index].sgt[0]->sgl));
+ 	mfc_debug(2, "[DPB] dpb index [%d][%d] paddr %#llx daddr %#llx\n",
+ 			mfc_buf->vb.vb2_buf.index,
+--- a/base/mfc_mem.h
++++ b/base/mfc_mem.h
+@@ -123,6 +123,15 @@
+ 	if (V4L2_TYPE_IS_OUTPUT(vb->type))
+ 		return;
+ 
++	/* kxmfc r13: a decoded picture goes to the GPU, which looks into the CPU cache: drop lines read ahead meanwhile */
++	{
++		struct mfc_ctx *kctx = vb->vb2_queue->drv_priv;
++		struct sg_table *ksgt = vb2_dma_sg_plane_desc(vb, 0);
++
++		if (kctx && kctx->type == MFCINST_DECODER && !IS_ERR_OR_NULL(ksgt))
++			dma_sync_sgtable_for_cpu(kctx->dev->device, ksgt, DMA_FROM_DEVICE);
++	}
++
+ 	for (i = 0; i < vb->num_planes; i++) {
+ 		dbuf = vb->planes[i].dbuf;
+ 

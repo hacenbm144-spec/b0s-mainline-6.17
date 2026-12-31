@@ -37,6 +37,9 @@
 0021-selinux-move-avdcache-to-per-task-security-struct.patch backport
 0022-selinux-fix-avdcache-auditing.patch backport
 #
+# Follow-up to 0014: fingers were lifted at every status event of the controller.
+0023-input-stmfts_b0s-lift-fingers-only-on-release-events.patch b0s
+#
 # Numbering starts at 0002 because 0001 was a debug-only dwc3 patch that has
 # been dropped (see below).
 #

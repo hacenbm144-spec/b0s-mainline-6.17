@@ -1,0 +1,13 @@
+RADV (radv-xclipse v1.9.5): know the picture formats of the Exynos video chip, 0x105 and 0x11d. Both are NV12.
+
+--- a/src/amd/vulkan/radv_android.c
++++ b/src/amd/vulkan/radv_android.c
+@@ -360,6 +360,8 @@
+ {
+    switch (android_format) {
+    case AHARDWAREBUFFER_FORMAT_Y8Cb8Cr8_420:
++   case 0x105: /* HAL 0x105 YCbCr_420_SP_M, Exynos hardware decoders; NV12 in our minigbm */
++   case 0x11d: /* Exynos YCbCr_420_SPN, same layout */
+       return VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
+    case 0x32315659: /* HAL_PIXEL_FORMAT_YV12 (Codec2 software decoders) */
+       return VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM;

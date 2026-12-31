@@ -15,7 +15,7 @@ the rest of the hardware.
 
 ## Platform status
 
-State of 27 December 2026, seen on one physical phone with Android running on it. Each row says what was tried, not that
+State of 31 December 2026, seen on one physical phone with Android running on it. Each row says what was tried, not that
 every case works:
 
 | Subsystem | State |
@@ -23,10 +23,13 @@ every case works:
 | Native boot from S-Boot | works |
 | GPU (Xclipse 920) | works: RADV and Samsung's Vulkan driver; power-off between frames (IFPO) on at boot |
 | Modem | mobile data, calls and SMS work, with Samsung's closed RIL on top |
+| Wi-Fi | works with the vendor `bcmdhd` driver; the PCIe link rests in L1.2 while idle (see `modules/wifi/README.md`) |
 | Audio | speaker, earpiece, microphone and call audio work |
-| Camera | photos, zoom and video work with Samsung's camera HAL; slow motion is choppy; the stack is loaded by hand, not at boot |
+| Camera | photos, zoom and video work with Samsung's camera HAL; slow motion is choppy; the camera stack is not included here |
+| Video chip (MFC) | plays H.264, HEVC, VP9 and AV1 on the screen; HDR and 10-bit not tested (see `modules/video/README.md`) |
 | Bluetooth | on at boot, firmware at 4 Mbaud, music to a PC plays without dropouts; mobile calls over AirPods work (see `modules/bluetooth/README.md` and `modules/audio/bt-call/`) |
-| GPS | position fix indoors in a test session; not kept across a restart (see `modules/gnss/README.md`) |
+| GPS | works, and starts by itself in the author's ROM (see `modules/gnss/README.md`) |
+| Charging | battery level, temperature limits, 9 V fast charging at about 15 W (see `modules/power/README.md`) |
 | USB | device modes and OTG drives work; hubs and powered adapters not tested |
 | Display | 120 Hz, brightness and panel sleep work; 96 Hz works on the panel but is not connected to Android |
 | Vibration | works |
@@ -35,7 +38,7 @@ every case works:
 
 ## What is here
 
-- `patches/`: the kernel patch series 0002-0022 and `SERIES` (apply order and status of each patch).
+- `patches/`: the kernel patch series 0002-0023 and `SERIES` (apply order and status of each patch).
 - `dtb/`: base board file, kexec payload (both 2+2 cells) and the native S-Boot tree (2+1 cells).
 - `docs/`: S-Boot device-tree ABI, native boot notes.
 - `modules/`: platform modules per subsystem. `modules/build.sh` builds the stand-alone ones.
@@ -80,9 +83,8 @@ This work was developed with substantial assistance from AI coding assistants â€
 register and firmware analysis, documentation, and repository assembly. For most of this
 work, Claude also ran commands, builds and tests on the phone through tools on the author's PC, under his
 direction. Every claim about this device comes from running code on a physical Galaxy S22 Ultra. The AI proposed; the hardware decided; wrong
-proposals were corrected rather than edited out. Every commit carries a human
-`Signed-off-by:` (hacenbm144), who reviewed the content, tested it on hardware, and
-is responsible for it; AI-assisted commits also carry an `Assisted-by:` trailer.
+proposals were corrected rather than edited out. hacenbm144 directs the work, tests it on hardware and is
+responsible for it. Commits made with AI help carry an `Assisted-by:` trailer.
 
 ## License
 

@@ -3,13 +3,14 @@
 The GPS receiver is part of the Exynos 2200. Samsung's `gnssif` driver (GPL, 5.10) is built here as one module,
 `kxgnss.ko`. The vendor driver and Samsung's `gpsd` daemon are **not** included.
 
-## State (27 December 2026, one Galaxy S22 Ultra)
+## State (29 December 2026, one Galaxy S22 Ultra)
 
-**GPS gave a position fix, in a test session only.** A restart removes all of it, and it is not part of a ROM yet.
+**GPS works and starts by itself** in the author's test ROM, which is not published.
 
 | Tested | Result |
 |---|---|
 | Position fix indoors, behind a window | first fix after about 2 minutes, next search 8.6 s; 8 satellites, accuracy 33.5 m |
+| Started by the ROM at boot (29 December) | first fix after 38 s, 48 positions, best accuracy seen 23 m, weak signal |
 | Outdoors, L5, driving, sleep, power use | not tested |
 
 ## Files
@@ -38,9 +39,9 @@ The device tree needs no overlay: S-Boot already puts `gnssif`, `gnss_mailbox` a
 Without `stage2=1` the chip takes its firmware and then stops with a hard fault at the start command. `stage2=1`
 makes hypervisor calls (`0xC6000110`, `0xC6000111`). Use it only if you accept that risk on your own phone.
 
-## Still missing for daily use
+## What a ROM needs
 
-- The test ROM hides Android's GNSS service in its device manifest. It must be shown again, and the module must be
+- Android's GNSS service must be in the device manifest, and the module must be
   loaded before `gpsd` and that service start. If the module does not come up, the service must stay off.
-- `gpsd` wants `/sys/power/wake_lock` (`CONFIG_PM_WAKELOCKS`), which the tested kernel does not have.
+- `gpsd` wants `/sys/power/wake_lock`: set `CONFIG_PM_WAKELOCKS=y`.
 - The module cannot be unloaded.

@@ -1,0 +1,13 @@
+Mesa 25.3.6 (EGL and OpenGL): the same two formats.
+
+--- a/src/util/u_gralloc/u_gralloc_internal.c
++++ b/src/util/u_gralloc/u_gralloc_internal.c
+@@ -37,6 +37,8 @@
+    {HAL_PIXEL_FORMAT_YCbCr_420_888, YCbCr, 1, DRM_FORMAT_YUV420},
+    {HAL_PIXEL_FORMAT_YCbCr_420_888, YCrCb, 1, DRM_FORMAT_YVU420},
+    {HAL_PIXEL_FORMAT_YV12, YCrCb, 1, DRM_FORMAT_YVU420},
++   {0x105, YCbCr, 2, DRM_FORMAT_NV12}, /* Exynos YCbCr_420_SP_M (hardware decoders), NV12 in our minigbm */
++   {0x11d, YCbCr, 2, DRM_FORMAT_NV12}, /* Exynos YCbCr_420_SPN */
+    /* HACK: See droid_create_image_from_prime_fds() and
+     * https://issuetracker.google.com/32077885. */
+    {HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED, YCbCr, 2, DRM_FORMAT_NV12},

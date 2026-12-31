@@ -1,0 +1,87 @@
+From: hacenbm144 <hacenbm144@gmail.com>
+Date: Thu, 31 Dec 2026 08:00:00 +0000
+Subject: [PATCH] input: stmfts_b0s: lift fingers only on release events
+
+The driver used INPUT_MT_DROP_UNUSED and closed a frame after every read of
+the event queue. The controller also sends status events, for example when
+the panel changes its refresh rate. Such a read holds no finger data, so
+every finger on the glass was reported as lifted and swipes broke.
+
+Close a frame only when finger events came in, and lift a finger only when
+the controller says so. If the queue has to be cleared, its release events
+are lost, so lift all fingers there.
+
+The rule was tested on the phone on 30 December 2026 inside a larger test
+module. This short version is compile-tested only.
+
+Assisted-by: Claude (Anthropic)
+---
+ drivers/input/touchscreen/stmfts_b0s.c | 28 +++++++++++++++++++++++-----
+ 1 file changed, 23 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/input/touchscreen/stmfts_b0s.c b/drivers/input/touchscreen/stmfts_b0s.c
+index 372134b..6d92f56 100644
+--- a/drivers/input/touchscreen/stmfts_b0s.c
++++ b/drivers/input/touchscreen/stmfts_b0s.c
+@@ -111,10 +111,22 @@ static void fts_report(struct fts *f, const u8 *e)
+ 	}
+ }
+ 
++static void fts_up_all(struct fts *f)
++{
++	int i;
++
++	for (i = 0; i < MAX_SLOTS; i++) {
++		input_mt_slot(f->input, i);
++		input_mt_report_slot_inactive(f->input);
++	}
++	input_mt_sync_frame(f->input);
++	input_sync(f->input);
++}
++
+ static void fts_handle(struct fts *f)
+ {
+ 	u8 ev[EV_SZ * MAX_EV];
+-	int left, i;
++	int left, i, n = 0;
+ 
+ 	mutex_lock(&f->lock);
+ 	if (fts_read_events(f, ev, 1) || ev[0] == 0)
+@@ -126,6 +138,7 @@ static void fts_handle(struct fts *f)
+ 		u8 clr = 0x62;
+ 
+ 		fts_cmd(f, clr, NULL, 0);
++		fts_up_all(f);		/* the release events are gone with the queue */
+ 		goto out;
+ 	}
+ 	/* one event per transfer: the controller pops one event per 0x87 read */
+@@ -136,10 +149,15 @@ static void fts_handle(struct fts *f)
+ 			break;
+ 		}
+ 	}
+-	for (i = 0; i <= left; i++)
++	for (i = 0; i <= left; i++) {
+ 		fts_report(f, ev + EV_SZ * i);
+-	input_mt_sync_frame(f->input);
+-	input_sync(f->input);
++		n += !(ev[EV_SZ * i] & 3);
++	}
++	/* status events (a new panel rate, for example) say nothing about fingers */
++	if (n) {
++		input_mt_sync_frame(f->input);
++		input_sync(f->input);
++	}
+ 	f->events += left + 1;
+ out:
+ 	mutex_unlock(&f->lock);
+@@ -242,7 +260,7 @@ static int fts_probe(struct spi_device *spi)
+ 	input_set_abs_params(f->input, ABS_MT_TOUCH_MAJOR, 0, 255, 0, 0);
+ 	input_set_abs_params(f->input, ABS_MT_TOUCH_MINOR, 0, 255, 0, 0);
+ 	input_set_abs_params(f->input, ABS_MT_PRESSURE, 0, 63, 0, 0);
+-	ret = input_mt_init_slots(f->input, MAX_SLOTS, INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
++	ret = input_mt_init_slots(f->input, MAX_SLOTS, INPUT_MT_DIRECT);
+ 	if (ret)
+ 		return ret;
+ 	ret = input_register_device(f->input);
+-- 
+2.43.0

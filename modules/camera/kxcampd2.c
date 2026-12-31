@@ -266,6 +266,10 @@ static int kx_probe(struct platform_device *pdev)
 			dev_err(&pdev->dev, "subdomain %s -> %s: %d\n", parent_of[i][1], parent_of[i][0], ret);
 	}
 	ret = of_genpd_add_provider_onecell(pdev->dev.of_node, &onecell);
+	/* There is no remove(): once registered, the domains live in this module. Unloading it left freed memory in
+	 * the genpd list and the next device removal panicked (2026-12-23). So never let it go; reboot to unload. */
+	if (!ret)
+		__module_get(THIS_MODULE);
 	dev_info(&pdev->dev, "camera power domains registered (%zu, s2mpu bitmap %#llx): %d\n",
 		 KX_NPD, s2mpu_bitmap, ret);
 	if (*dbg_off)

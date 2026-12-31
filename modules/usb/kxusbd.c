@@ -1,10 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * kxusbd - b0s on mainline 6.17: tells Android what the USB cable does.
  *   /sys/class/udc/10b00000.usb/state  ->  /sys/class/android_usb/android0/{set,port,f_midi/alsa}   (kxusbst.ko)
  * v2: the controller does not notice an unplugged cable (no VBUS signal), its state stays "configured". The USB-C chip
  * does: cc=0 in /dev/kxotgd.now means nothing is plugged in. After that the old state is not believed until it changes
  * once, so a wall charger is not taken for a PC. kxotgd pokes a battery uevent on every change, which wakes us.
+ * v3: a PC is plugged in (USB-C chip: BC type 1 or 2) but USB is not configured after 5 s: the gadget is taken off and put
+ * on again, at most twice per plug. Off: /data/kx617/modules/usb-options/noreplug
  * Sleeps in poll(): the udc "state" file wakes it (sysfs_notify), a uevent socket reports the controller coming and
  * going (OTG switches it to host) and the charger. Also puts the gadget back on the controller after OTG.
  */
@@ -18,6 +19,9 @@
 #include <dirent.h>
 #include <sys/socket.h>
 #include <linux/netlink.h>
+#include <linux/i2c.h>
+#include <linux/i2c-dev.h>
+#include <sys/ioctl.h>
 
 #define A "/sys/class/android_usb/android0/"
 #define UDC "10b00000.usb"
@@ -45,6 +49,17 @@ static int wr(const char *p, const char *s)
 	r = write(f, s, strlen(s)); close(f);
 	return r < 0 ? -1 : 0;
 }
+/* what is at the other end: 0 nothing, 1 PC, 2 PC with more current, 3 wall charger, -1 no answer */
+static int bc_type(void)
+{
+	union i2c_smbus_data d; struct i2c_smbus_ioctl_data x = { I2C_SMBUS_READ, 0x08, I2C_SMBUS_BYTE_DATA, &d };
+	int f = open("/dev/i2c-24", O_RDWR | O_CLOEXEC), r = -1;
+
+	if (f < 0) return -1;
+	if (!ioctl(f, I2C_SLAVE_FORCE, 0x25) && !ioctl(f, I2C_SMBUS, &x)) r = d.byte & 3;
+	close(f);
+	return r;
+}
 /* does the gadget have at least one function linked? */
 static int linked(void)
 {
@@ -71,7 +86,7 @@ int main(void)
 	struct sockaddr_nl a = { .nl_family = AF_NETLINK, .nl_groups = 1 };
 	int s = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT), sz = 1 << 20, u = -1;
 	char b[4096], st[64], prev[64] = "", port[16] = "", last[16] = "", v[64];
-	double t_add = 0, t_now; int host = 0, cc0 = 0, was0 = 0, stale = 0;
+	double t_add = 0, t_now, t_bad = 0; int tries = 0, bad; int host = 0, cc0 = 0, was0 = 0, stale = 0;
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	setsockopt(s, SOL_SOCKET, SO_RCVBUF, &sz, sizeof sz);
@@ -115,8 +130,30 @@ int main(void)
 			if (!v[0] && linked()) printf("%.1f gadget put back: %d\n", now(), wr(G "UDC", UDC));
 			t_add = 0;
 		}
+		/* v3: plugged into a PC, but the PC gets no answer */
+		if (cc0) tries = 0;
+		rd("/dev/kxotgd.now", v, sizeof v);
+		bad = have && !host && !t_add && strstr(v, "cc=1") && (stale || (strcmp(st, "configured") && strcmp(st, "suspended")));
+		if (!bad) t_bad = 0;
+		else if (!t_bad) t_bad = now();
+		else if (tries < 2 && now() - t_bad > 5) {
+			int t = bc_type();
+
+			t_bad = now();
+			rd(G "UDC", v, sizeof v);
+			if ((t == 1 || t == 2) && v[0] && linked() && access("/data/kx617/modules/usb-options/noreplug", F_OK)) {
+				tries++;
+				wr(G "UDC", "\n"); usleep(1500000);
+				rd(G "UDC", v, sizeof v);	/* Android may have been faster */
+				if (!v[0]) wr(G "UDC", UDC);
+				usleep(300000); rd(USTATE, v, sizeof v);
+				printf("%.1f PC (type %d) got no answer (udc %s), gadget put on again, try %d: %s\n", now(), t, st, tries, v);
+				if (u >= 0) { close(u); u = -1; }
+				continue;
+			}
+		}
 		p[1].fd = u;
-		poll(p, 2, t_add ? 500 : -1);
+		poll(p, 2, t_add ? 500 : t_bad && tries < 2 ? 1000 : -1);
 		if (p[1].revents) stale = 0;
 		if (p[0].revents) {
 			int hit = 0;

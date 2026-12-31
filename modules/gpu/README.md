@@ -8,7 +8,8 @@ brought up on the mainline **amdgpu** driver on 6.17.
 - `amdgpu_xclipse_ifpo.c` — **inter-frame power-off (IFPO)**: the core powers off
   only when provably idle (no holder, fences signalled, IH ring empty, CP/CPF idle,
   RLC idle), and every register access / doorbell wakes it first under one lock, so
-  nothing can touch GC while it is off.
+  nothing can touch GC while it is off. Since 29 December 2026 it also releases a compute doorbell that stayed
+  latched (`CP_PQ_STATUS`) and kept the core on while the phone slept.
 - `amdgpu_xclipse_ih.c`, `amdgpu_xclipse_gih.h` — the interrupt block (gIH).
 - `amdgpu_xclipse_compat.c` / `.h` — the Samsung sgpu ioctls `vulkan.samsung.so`
   expects, as bookkeeping stubs (idea from JeyKul/s22u-mainline).

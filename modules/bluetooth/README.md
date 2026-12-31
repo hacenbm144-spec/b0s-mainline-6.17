@@ -27,7 +27,8 @@ found no Bluetooth chip. With the files here, Samsung's own Bluetooth HAL (not i
    register writes are lost. Found by JeyKul (s22u-mainline, patch 0061).
 2. **`samsung_tty` stops at 3 Mbaud.** `uart_get_baud_rate(port, termios, old, 0, 3000000)` refuses the 4 Mbaud that the
    HAL asks for. The port keeps 115200 while the chip has already switched, and the firmware download stops without an
-   error. With the 200 MHz clock, 4 Mbaud is exact: `UBRDIV` 2, `UFRACVAL` 2. `kxbt` sets them; a mainline patch is planned.
+   error. With the 200 MHz clock, 4 Mbaud is exact: `UBRDIV` 2, `UFRACVAL` 2. `kxbt` sets them. A mainline patch was sent to the
+   kernel mailing lists on 27 December 2026; a second version is in work.
 3. **The HAL needs its manifest entry.** Without `android.hardware.bluetooth@1.0` in the device manifest it exits silently.
 4. **No sound without `audio.bluetooth.default.so`.** If a bind mount hides this library, the phone pairs and connects,
    but audio is never routed to Bluetooth.

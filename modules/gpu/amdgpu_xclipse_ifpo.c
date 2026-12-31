@@ -11,6 +11,7 @@
  * Kill switch: echo 0 > /sys/module/amdgpu/parameters/xclipse_ifpo (wakes the core and keeps it on).
  */
 #include <linux/hrtimer.h>
+#include <linux/log2.h>
 #include <linux/interrupt.h>
 #include <linux/arm-smccc.h>
 #include <linux/workqueue.h>
@@ -46,6 +47,7 @@ static struct {
 	struct amdgpu_device *adev;
 	void __iomem *pmu, *pmuset, *cmu, *pwr, *strmux, *ddd, *gc;
 	int state, want, hold;
+	u32 rlc_run;			/* idle checks in a row that found the RLC busy with all work done */
 	bool mapped, setup;
 	u32 dmux, pll0, pll1;
 	ktime_t last, t_off, t_on, t_en;
@@ -261,6 +263,7 @@ again:
 	/* the restore switches the compute doorbells on; there is no compute queue, so the next gfx doorbell
 	 * would be latched as compute work and keep CPF (and the RLC) busy for ever */
 	writel(0, ifpo.gc + R_CP_PQ_STATUS);
+	readl(ifpo.gc + R_CP_PQ_STATUS);	/* must land before the doorbell that follows */
 	writel(0x01000000, ifpo.gc + R_CP_ME_CNTL);	/* CE halted, as before the power-off */
 	ifpo.state = IFS_ON;
 	ifpo.t_on = ifpo.last = ktime_get();
@@ -299,8 +302,22 @@ static bool try_off(void)
 	s = readl(ifpo.pwr + 8);
 	if (!(s & BIT(31)) || (s & 0x13) != 0x13) {
 		ifpo.b_rlc++;
+		ifpo.rlc_run++;
+		/* seldom, because the read itself keeps the RLC busy for a while: a doorbell latched as compute work? */
+		if ((s & BIT(31)) && ifpo.rlc_run >= 8 && is_power_of_2(ifpo.rlc_run) &&
+		    (readl(ifpo.gc + R_CP_PQ_STATUS) & 3)) {
+			writel(0, ifpo.gc + R_CP_PQ_STATUS);
+			readl(ifpo.gc + R_CP_PQ_STATUS);
+			ifpo.n_pqfix++;
+			pr_info_ratelimited("xclipse-ifpo: released a latched compute doorbell (check %u)\n", ifpo.rlc_run);
+		}
+		if (ifpo.rlc_run > 100) {	/* really stuck: 20 looks a second are enough */
+			hrtimer_start(&ifpo.timer, ms_to_ktime(50), HRTIMER_MODE_REL);
+			return false;
+		}
 		goto again;
 	}
+	ifpo.rlc_run = 0;
 	if (readl(ifpo.gc + R_CP_PERFMON_CNTL) & 0xff) {
 		ifpo.b_perf++;
 		goto again;
@@ -310,7 +327,7 @@ static bool try_off(void)
 		goto again;
 	}
 	s = readl(ifpo.gc + R_CPF_STATUS);
-	if ((s & BIT(27)) && (readl(ifpo.gc + R_CP_PQ_STATUS) & 2)) {
+	if ((s & BIT(27)) && (readl(ifpo.gc + R_CP_PQ_STATUS) & 3)) {
 		writel(0, ifpo.gc + R_CP_PQ_STATUS);
 		ifpo.n_pqfix++;
 		goto again;
@@ -435,6 +452,7 @@ void xclipse_ifpo_doorbell(struct amdgpu_ring *ring)
 	}
 	if (ifpo.state == IFS_ON) {
 		WDOORBELL64(ring->doorbell_index, ring->wptr);
+		ifpo.rlc_run = 0;
 		ifpo.last = ktime_get();
 		arm();
 	}
