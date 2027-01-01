@@ -28,6 +28,8 @@ references (supplied by the builder, not vendored here).
 | `video/`     | patches and test tools that make the video chip usable from Android, see `video/README.md` |
 | `display/`   | `kxdecon`, `kxblit`, `kxbl` (brightness), `kxvblank` |
 | `power/`     | `kxbatt`, `kxtmu` (thermal), `kxpoweroff`, `kxrebootmode`, `kxdsu` (shared CPU cache clock), see `power/README.md` |
+| `sensors/`   | `kxgyro`, `kxgyrod`: gyro zero against temperature (the hub driver is **not** included), see `sensors/README.md` |
+| `nfc/`       | `kxnfc`: NXP SN220 for the NXP NFC service, with its I2C bus, see `nfc/README.md` |
 | `gnss/`      | GPS: shim and patch script for Samsung's `gnssif`, which is **not** included, see `gnss/README.md` |
 | `haptics/`   | `kxovhap` glue only — the Cirrus `cs40l26` vendor driver is **not** included |
 
@@ -38,4 +40,4 @@ KDIR=~/linux-6.17 KOUT=~/kout modules/build.sh display/kxdecon
 ```
 
 The modem, audio, GNSS and MFC files are glue for the Samsung drivers named above and do not build alone.
-`usb/kxotgd.c`, `usb/kxusbd.c` and `video/tools/` are user-space programs.
+`sensors/kxgyro.c` needs the hub driver's headers. `usb/kxotgd.c`, `usb/kxusbd.c`, `sensors/kxgyrod.c` and `video/tools/` are user-space programs.

@@ -1,0 +1,128 @@
+drm/amdgpu: Xclipse 920: after a hang stop only the program that caused it
+
+When a job on the graphics queue times out, kill the running waves of that
+program (SQ_CMD with CHECK_VMID, as Samsung's sgpu does in
+gfx_v10_0_ring_soft_recovery) and let the queue go on. Mainline has this for
+gfx7 to gfx9 only. Xclipse has no path for a full reset, so a hang used to
+freeze the phone.
+
+A plain queue reset alone was tried first and failed: the command processor waits for
+a shader that never ends. The device core dump is skipped while recovery is
+off, because reading it dereferences a NULL pointer on this chip.
+
+Needs amdgpu_xclipse_ifpo.c of this directory. Load amdgpu with
+gpu_recovery=0 xclipse_ring_reset=1 lockup_timeout=4000.
+
+Tested on one phone: endless shader loops and writes to forbidden addresses,
+four of four freed, picture stops for about 5 s, no program restarts.
+
+Assisted-by: Claude (Anthropic)
+---
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu.h
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu.h
+@@ -1349,6 +1349,8 @@
+ bool xclipse_ifpo_irq_get(void);
+ void xclipse_ifpo_irq_put(void);
+ void xclipse_ifpo_stop(void);
++void xclipse_ifpo_get(void);
++void xclipse_ifpo_put(void);
+ void xclipse_ifpo_register(struct amdgpu_device *adev);
+ bool amdgpu_xclipse_stop_at(struct amdgpu_device *adev, int stage);
+ int amdgpu_xclipse_set_ip_blocks(struct amdgpu_device *adev);
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_job.c
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_job.c
+@@ -85,6 +85,12 @@
+ 	}
+ }
+ 
++static int xclipse_ring_reset;
++module_param(xclipse_ring_reset, int, 0644);
++MODULE_PARM_DESC(xclipse_ring_reset, "after a hang restart only the stuck queue (0 = off)");
++static uint xclipse_ring_resets[2];	/* worked, failed */
++module_param_array(xclipse_ring_resets, uint, NULL, 0444);
++
+ static enum drm_gpu_sched_stat amdgpu_job_timedout(struct drm_sched_job *s_job)
+ {
+ 	struct amdgpu_ring *ring = to_amdgpu_ring(s_job->sched);
+@@ -108,7 +114,7 @@
+ 	 * Skip it for SRIOV, since VF FLR will be triggered by host driver
+ 	 * before job timeout
+ 	 */
+-	if (!amdgpu_sriov_vf(adev))
++	if (!amdgpu_sriov_vf(adev) && amdgpu_gpu_recovery)
+ 		amdgpu_job_core_dump(adev, job);
+ 
+ 	if (amdgpu_gpu_recovery &&
+@@ -119,6 +125,24 @@
+ 		goto exit;
+ 	}
+ 
++	if (!amdgpu_gpu_recovery && READ_ONCE(xclipse_ring_reset) && ring->funcs->type == AMDGPU_RING_TYPE_GFX) {
++		bool ok = false;
++		int k;
++
++		xclipse_ifpo_get();
++		for (k = 0; k < 20 && !ok; k++)		/* 10 ms each */
++			ok = amdgpu_ring_soft_recovery(ring, job->vmid, s_job->s_fence->parent);
++		xclipse_ifpo_put();
++		dev_err(adev->dev, "ring %s timeout, stuck program (vmid %u) %s after %d x 10 ms\n", s_job->sched->name, job->vmid, ok ? "stopped, ring goes on" : "NOT stopped", k);
++		if (ok) {
++			xclipse_ring_resets[0]++;
++			ti = amdgpu_vm_get_task_info_pasid(ring->adev, job->pasid);
++			if (ti)
++				amdgpu_vm_print_task_info(adev, ti);
++			goto exit;
++		}
++	}
++
+ 	dev_err(adev->dev, "ring %s timeout, signaled seq=%u, emitted seq=%u\n",
+ 		job->base.sched->name, atomic_read(&ring->fence_drv.last_seq),
+ 		ring->fence_drv.sync_seq);
+@@ -132,12 +156,15 @@
+ 	/* attempt a per ring reset */
+ 	if (unlikely(adev->debug_disable_gpu_ring_reset)) {
+ 		dev_err(adev->dev, "Ring reset disabled by debug mask\n");
+-	} else if (amdgpu_gpu_recovery &&
++	} else if ((amdgpu_gpu_recovery || READ_ONCE(xclipse_ring_reset)) &&
+ 		   amdgpu_ring_is_reset_type_supported(ring, AMDGPU_RESET_TYPE_PER_QUEUE) &&
+ 		   ring->funcs->reset) {
+ 		dev_err(adev->dev, "Starting %s ring reset\n",
+ 			s_job->sched->name);
++		xclipse_ifpo_get();
+ 		r = amdgpu_ring_reset(ring, job->vmid, &job->hw_fence);
++		xclipse_ifpo_put();
++		xclipse_ring_resets[r ? 1 : 0]++;
+ 		if (!r) {
+ 			atomic_inc(&ring->adev->gpu_reset_counter);
+ 			dev_err(adev->dev, "Ring %s reset succeeded\n",
+--- a/drivers/gpu/drm/amd/amdgpu/gfx_v10_0.c
++++ b/drivers/gpu/drm/amd/amdgpu/gfx_v10_0.c
+@@ -9614,6 +9614,20 @@
+ 	amdgpu_ring_insert_nop(ring, num_nop - 1);
+ }
+ 
++/* Xclipse 920: as Samsung's sgpu. No RLC safe mode here: on this chip it is only granted between jobs */
++static void gfx_v10_0_ring_soft_recovery(struct amdgpu_ring *ring, unsigned int vmid)
++{
++	struct amdgpu_device *adev = ring->adev;
++	u32 value = 0;
++
++	value = REG_SET_FIELD(value, SQ_CMD, CMD, 0x03);
++	value = REG_SET_FIELD(value, SQ_CMD, MODE, 0x01);
++	value = REG_SET_FIELD(value, SQ_CMD, CHECK_VMID, 1);
++	value = REG_SET_FIELD(value, SQ_CMD, VM_ID, vmid);
++	WREG32_SOC15(GC, 0, mmSQ_CMD, value);
++	udelay(50);
++}
++
+ static int gfx_v10_0_reset_kgq(struct amdgpu_ring *ring,
+ 			       unsigned int vmid,
+ 			       struct amdgpu_fence *timedout_fence)
+@@ -9985,6 +9999,7 @@
+ 	.emit_reg_write_reg_wait = gfx_v10_0_ring_emit_reg_write_reg_wait,
+ 	.emit_mem_sync = gfx_v10_0_emit_mem_sync,
+ 	.reset = gfx_v10_0_reset_kgq,
++	.soft_recovery = gfx_v10_0_ring_soft_recovery,
+ 	.emit_cleaner_shader = gfx_v10_0_ring_emit_cleaner_shader,
+ 	.begin_use = gfx_v10_0_ring_begin_use,
+ 	.end_use = gfx_v10_0_ring_end_use,

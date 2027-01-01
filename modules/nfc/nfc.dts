@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-2.0
+/dts-v1/;
+/plugin/;
+/*
+ * b0s on 6.17: NFC chip SN220 at 0x28 on hsi2c@14f40000 (CMGP), values from the stock 5.10 tree.
+ * Numbers instead of labels: 0x1c = cmu_cmgp, 0x1d = syscon_cmgp (as the running usi@14f600c0 uses them), 0x11c = gpa2.
+ * The loader checks these three and sets the pins gpm4-0/1 (I2C) and gpa4-0 (clock request) before.
+ */
+&{/soc} {
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	usi@14f400c0 {
+		compatible = "samsung,exynos2200-usi", "samsung,exynos850-usi";
+		reg = <0x0 0x14f400c0 0x0 0x20>;
+		ranges;
+		#address-cells = <2>;
+		#size-cells = <2>;
+		clocks = <0x1c 1>, <0x1c 20>;
+		clock-names = "pclk", "ipclk";
+		samsung,mode = <3>;
+		samsung,sysreg = <0x1d 0x2020>;
+		status = "okay";
+
+		i2c@14f40000 {
+			compatible = "samsung,exynosautov9-hsi2c";
+			reg = <0x0 0x14f40000 0x0 0xc0>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			clocks = <0x1c 20>, <0x1c 1>;
+			clock-names = "hsi2c", "hsi2c_pclk";
+			interrupts = <0x0 0xb1 0x4 0x0>;
+			clock-frequency = <400000>;
+			status = "okay";
+
+			nfc@28 {
+				compatible = "kx,b0s-sn220";
+				reg = <0x28>;
+				irq-gpios = <0x11c 3 0>;
+			};
+		};
+	};
+};

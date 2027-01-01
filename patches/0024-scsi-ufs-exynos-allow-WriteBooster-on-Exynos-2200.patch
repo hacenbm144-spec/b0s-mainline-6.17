@@ -1,0 +1,32 @@
+From: hacenbm144 <hacenbm144@gmail.com>
+Date: Fri, 01 Jan 2027 08:00:00 +0000
+Subject: [PATCH] scsi: ufs: exynos: allow WriteBooster on Exynos 2200
+
+The storage device of the Galaxy S22 Ultra has a dedicated WriteBooster
+buffer, and the vendor kernel uses it. The Exynos 2200 variant did not set
+the capability, so the buffer stayed off.
+
+Measured on the phone with 400 MB direct writes to the data partition,
+switched with the wb_on attribute in turns:
+  off: 44, 227, 101 MB/s
+  on:  543, 560, 574, 563 MB/s
+
+Assisted-by: Claude (Anthropic)
+---
+ drivers/ufs/host/ufs-exynos.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+--- a/drivers/ufs/host/ufs-exynos.c
++++ b/drivers/ufs/host/ufs-exynos.c
+@@ -2196,6 +2196,9 @@
+ {
+ 	u32 misc = hci_readl(ufs, HCI_MISC);
+ 
++	/* the device has a dedicated WriteBooster buffer provisioned */
++	ufs->hba->caps |= UFSHCD_CAP_WB_EN;
++
+ 	/* Keep the M-PHY APB clock running: the vendor driver only ungates it around
+ 	 * each PMA access (pma_readl/pma_writel); a PMA access while it is stopped SErrors. */
+ 	hci_writel(ufs, misc & ~EXYNOS2200_MISC_MPHY_APBCLK_CAL, HCI_MISC);
+-- 
+2.43.0

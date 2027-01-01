@@ -15,16 +15,18 @@ the rest of the hardware.
 
 ## Platform status
 
-State of 31 December 2026, seen on one physical phone with Android running on it. Each row says what was tried, not that
+State of 1 January 2027, seen on one physical phone with Android running on it. Each row says what was tried, not that
 every case works:
 
 | Subsystem | State |
 |---|---|
 | Native boot from S-Boot | works |
-| GPU (Xclipse 920) | works: RADV and Samsung's Vulkan driver; power-off between frames (IFPO) on at boot |
+| GPU (Xclipse 920) | works: RADV and Samsung's Vulkan driver; power-off between frames (IFPO) on at boot; a hang stops only the guilty program (see `modules/gpu/README.md`) |
 | Modem | mobile data, calls and SMS work, with Samsung's closed RIL on top |
 | Wi-Fi | works with the vendor `bcmdhd` driver; the PCIe link rests in L1.2 while idle (see `modules/wifi/README.md`) |
 | Audio | speaker, earpiece, microphone and call audio work |
+| Sensors | all sensors work through the hub; the gyro zero is corrected by temperature (see `modules/sensors/README.md`) |
+| NFC | reads cards; card emulation and payments not tested or left out (see `modules/nfc/README.md`) |
 | Camera | photos, zoom and video work with Samsung's camera HAL; slow motion is choppy; the camera stack is not included here |
 | Video chip (MFC) | plays H.264, HEVC, VP9 and AV1 on the screen; HDR and 10-bit not tested (see `modules/video/README.md`) |
 | Bluetooth | on at boot, firmware at 4 Mbaud, music to a PC plays without dropouts; mobile calls over AirPods work (see `modules/bluetooth/README.md` and `modules/audio/bt-call/`) |
@@ -34,13 +36,13 @@ every case works:
 | Display | 120 Hz, brightness and panel sleep work; 96 Hz works on the panel but is not connected to Android |
 | Vibration | works |
 | Memory speed | the shared CPU cache clock follows the CPU with `kxdsu` (see `modules/power/README.md`) |
-| Suspend | does not work |
+| Suspend | does not work yet: s2idle enters and wakes but saves nothing, deep sleep is not usable (see `docs/MEASUREMENTS.md`) |
 
 ## What is here
 
-- `patches/`: the kernel patch series 0002-0023 and `SERIES` (apply order and status of each patch).
+- `patches/`: the kernel patch series 0002-0024 and `SERIES` (apply order and status of each patch).
 - `dtb/`: base board file, kexec payload (both 2+2 cells) and the native S-Boot tree (2+1 cells).
-- `docs/`: S-Boot device-tree ABI, native boot notes.
+- `docs/`: S-Boot device-tree ABI, native boot notes, and measurements of power, speed and ping with what did not help.
 - `modules/`: platform modules per subsystem. `modules/build.sh` builds the stand-alone ones.
 
 Boot with `cpuidle.off=1`: see `docs/NATIVE-BOOT-NOTES.md`.

@@ -5,7 +5,7 @@
  * does: cc=0 in /dev/kxotgd.now means nothing is plugged in. After that the old state is not believed until it changes
  * once, so a wall charger is not taken for a PC. kxotgd pokes a battery uevent on every change, which wakes us.
  * v3: a PC is plugged in (USB-C chip: BC type 1 or 2) but USB is not configured after 5 s: the gadget is taken off and put
- * on again, at most twice per plug. Off: /data/kx617/modules/usb-options/noreplug
+ * on again. v4: up to six times per plug with growing pauses, because two quick tries were not enough once. Off: /data/kx617/modules/usb-options/noreplug
  * Sleeps in poll(): the udc "state" file wakes it (sysfs_notify), a uevent socket reports the controller coming and
  * going (OTG switches it to host) and the charger. Also puts the gadget back on the controller after OTG.
  */
@@ -88,6 +88,8 @@ int main(void)
 	char b[4096], st[64], prev[64] = "", port[16] = "", last[16] = "", v[64];
 	double t_add = 0, t_now, t_bad = 0; int tries = 0, bad; int host = 0, cc0 = 0, was0 = 0, stale = 0;
 
+	static const int pause_s[6] = { 5, 5, 10, 20, 40, 60 };
+
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	setsockopt(s, SOL_SOCKET, SO_RCVBUF, &sz, sizeof sz);
 	if (s < 0 || bind(s, (void *)&a, sizeof a)) { perror("uevent"); return 1; }
@@ -136,14 +138,14 @@ int main(void)
 		bad = have && !host && !t_add && strstr(v, "cc=1") && (stale || (strcmp(st, "configured") && strcmp(st, "suspended")));
 		if (!bad) t_bad = 0;
 		else if (!t_bad) t_bad = now();
-		else if (tries < 2 && now() - t_bad > 5) {
+		else if (tries < 6 && now() - t_bad > pause_s[tries]) {
 			int t = bc_type();
 
 			t_bad = now();
 			rd(G "UDC", v, sizeof v);
 			if ((t == 1 || t == 2) && v[0] && linked() && access("/data/kx617/modules/usb-options/noreplug", F_OK)) {
 				tries++;
-				wr(G "UDC", "\n"); usleep(1500000);
+				wr(G "UDC", "\n"); usleep(tries > 2 ? 4000000 : 1500000);
 				rd(G "UDC", v, sizeof v);	/* Android may have been faster */
 				if (!v[0]) wr(G "UDC", UDC);
 				usleep(300000); rd(USTATE, v, sizeof v);
@@ -153,7 +155,7 @@ int main(void)
 			}
 		}
 		p[1].fd = u;
-		poll(p, 2, t_add ? 500 : t_bad && tries < 2 ? 1000 : -1);
+		poll(p, 2, t_add ? 500 : t_bad && tries < 6 ? 1000 : -1);
 		if (p[1].revents) stale = 0;
 		if (p[0].revents) {
 			int hit = 0;

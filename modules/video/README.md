@@ -30,6 +30,13 @@ The same 720x1280 film at 30 pictures a second in the Gallery, screen on, whole 
 Not tested: HDR, 10-bit, a change of picture size during play. Some apps bring their own software player and do not
 always use the chip.
 
+## Draw at the speed of the film
+
+A browser draws 120 pictures a second even while it plays a film with 30. With the app limited to 30 the whole phone used
+1070 mW less in a YouTube test in the browser, about a third. `tools/kxvideo.c` does this by itself: while the chip plays a
+film for the app in front it asks SurfaceFlinger for the film's rate. The limit goes at the first touch, in about 1 ms.
+It only notices that there was a touch, not where.
+
 ## Files
 
 - `patches/radv-exynos-video-formats.patch`: for RADV (radv-xclipse v1.9.5).
@@ -37,3 +44,4 @@ always use the chip.
 - `patches/mfc-decoder-planes-and-cache.patch`: for Samsung's MFC driver as ported to 6.17.
 - `tools/kxvdec.c`: decodes a film with one named decoder, prints speed and CPU time, checks colour bars.
 - `tools/kxyv12vk.c`: imports a YV12 buffer into Vulkan and prints every step.
+- `tools/kxvideo.c`: limits the app that plays a film on the chip to the film's rate. Build with the Android NDK.

@@ -19,6 +19,12 @@ brought up on the mainline **amdgpu** driver on 6.17.
 - `kxg3d.c` — the G3D DVFS governor that holds the core on across clock changes
   (pairs with IFPO).
 
+## A GPU hang no longer freezes the phone
+
+`patches/hang-stops-only-the-guilty-program.patch`: on a timeout only the program that hangs is stopped and the queue
+goes on. Found after a camera app wrote to forbidden memory and froze the phone. In four tests made on purpose the
+picture stopped for about 5 seconds and everything went on. Why that app hangs the GPU is still open.
+
 ## The signed firmware is NOT included
 
 `kxgpuboot.c` pulls the signed RLC image in **at build time** via
