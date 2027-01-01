@@ -1,0 +1,96 @@
+zink: drop finished references from a batch that has no work
+
+For Mesa 25.3.6. A deleted buffer that the GPU still uses is referenced in the
+batch of the context that releases it. A loader thread that only copies into
+mapped memory never submits its batch, so it keeps this memory until the
+program ends. While the batch has no work, look through the list every 32
+entries and drop the references whose reads and writes are finished.
+
+Own test (one thread loads, one draws, 9000 frames): 415 to 457 MB before,
+growing without end, 179 to 182 MB after. PUBG Mobile still grows for a second
+reason that is not known yet.
+
+--- a/src/gallium/drivers/zink/zink_types.h
++++ b/src/gallium/drivers/zink/zink_types.h
+@@ -654,6 +654,7 @@
+    struct zink_batch_obj_list sparse_objs;
+    struct zink_batch_obj_list unsync_objs;
+    struct zink_resource_object *last_added_obj;
++   unsigned idle_refs; //objects parked by resource_release since the last look
+    struct util_dynarray swapchain_obj; //this doesn't have a zink_bo and must be handled differently
+    struct util_dynarray swapchain_obj_unsync; //this doesn't have a zink_bo and must be handled differently
+ 
+--- a/src/gallium/drivers/zink/zink_batch.h
++++ b/src/gallium/drivers/zink/zink_batch.h
+@@ -71,6 +71,9 @@
+ bool
+ zink_batch_reference_resource_move(struct zink_context *ctx, struct zink_resource *res);
+ 
++void
++zink_batch_prune_idle(struct zink_context *ctx);
++
+ bool
+ zink_batch_reference_resource_move_unsync(struct zink_context *ctx, struct zink_resource *res);
+ 
+--- a/src/gallium/drivers/zink/zink_batch.c
++++ b/src/gallium/drivers/zink/zink_batch.c
+@@ -51,6 +51,45 @@
+    list->num_buffers = 0;
+ }
+ 
++/* drop the objects of a list that no batch of any context uses anymore */
++static void
++prune_obj_list(struct zink_screen *screen, struct zink_batch_state *bs, struct zink_batch_obj_list *list)
++{
++   unsigned kept = 0;
++   for (unsigned i = 0; i < list->num_buffers; i++) {
++      struct zink_resource_object *obj = list->objs[i];
++      if (zink_batch_usage_matches(obj->bo->reads.u, bs) || zink_batch_usage_matches(obj->bo->writes.u, bs) ||
++          !zink_screen_usage_check_completion_fast(screen, obj->bo->reads.u) ||
++          !zink_screen_usage_check_completion_fast(screen, obj->bo->writes.u)) {
++         bs->buffer_indices_hashlist[obj->bo->unique_id & (BUFFER_HASHLIST_SIZE-1)] = kept & 0x7fff;
++         list->objs[kept++] = obj;
++         continue;
++      }
++      bs->resource_size -= MIN2(bs->resource_size, obj->size);
++      zink_resource_object_reference(screen, &obj, NULL);
++   }
++   list->num_buffers = kept;
++}
++
++/* A context that only uploads through mapped memory (a loader thread) never has work to submit, so its batch
++ * is never reset and everything resource_release() references there would be kept until the context dies.
++ */
++void
++zink_batch_prune_idle(struct zink_context *ctx)
++{
++   struct zink_batch_state *bs = ctx->bs;
++   if (++bs->idle_refs < 32)
++      return;
++   bs->idle_refs = 0;
++   if (bs->has_work || bs->has_reordered_work || bs->has_unsync)
++      return;
++   struct zink_screen *screen = zink_screen(ctx->base.screen);
++   memset(&bs->buffer_indices_hashlist, -1, sizeof(bs->buffer_indices_hashlist));
++   bs->last_added_obj = NULL;
++   prune_obj_list(screen, bs, &bs->real_objs);
++   prune_obj_list(screen, bs, &bs->slab_objs);
++}
++
+ /* reset a given batch state */
+ static void
+ reset_batch_state_internal(struct zink_screen *screen, struct zink_batch_state *bs)
+--- a/src/gallium/drivers/zink/zink_context.c
++++ b/src/gallium/drivers/zink/zink_context.c
+@@ -1355,8 +1355,10 @@
+ ALWAYS_INLINE static void
+ resource_release(struct zink_context *ctx, struct zink_resource *res)
+ {
+-   if (zink_resource_has_usage(res) && !zink_resource_usage_check_completion_fast(zink_screen(ctx->base.screen), res, ZINK_RESOURCE_ACCESS_RW))
++   if (zink_resource_has_usage(res) && !zink_resource_usage_check_completion_fast(zink_screen(ctx->base.screen), res, ZINK_RESOURCE_ACCESS_RW)) {
+       zink_batch_reference_resource(ctx, res);
++      zink_batch_prune_idle(ctx);
++   }
+    _mesa_set_remove_key(ctx->need_barriers[0], res);
+    _mesa_set_remove_key(ctx->need_barriers[1], res);
+    zink_resource_reference(&res, NULL);

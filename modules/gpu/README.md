@@ -40,3 +40,9 @@ from AMD's `vangogh_lite_ih.c` as shipped in Samsung's GPL kernel release, so it
 `amdgpu_xclipse_gih.h` is generated from AMD's MIT-licensed `gc_10_4_0` register headers and keeps their
 notice. The ioctl idea in `amdgpu_xclipse_compat.c` comes from JeyKul/s22u-mainline (patch 0034). No Samsung
 binaries are included.
+
+## OpenGL over Vulkan (zink): memory
+
+`patches/mesa-zink-loader-context-keeps-memory.patch` is for Mesa 25.3.6. A game that loads in a second thread kept deleted
+buffers until it ended. The patch repairs that in our test program. PUBG Mobile still grows from match to match for a
+second reason that is not known yet.

@@ -1,0 +1,18 @@
+rtl8187: allow protected management frames
+
+Test tool, not needed on the phone: lets an RTL8187 USB adapter on a PC join a
+WPA3 network, which needs protected management frames. This driver has no
+hardware encryption, mac80211 does it all, so it can do these too. Tested as a
+changed instruction in a built module for kernel 6.18, NOT compiled from this
+patch.
+
+--- a/drivers/net/wireless/realtek/rtl818x/rtl8187/dev.c
++++ b/drivers/net/wireless/realtek/rtl818x/rtl8187/dev.c
+@@ -1486,6 +1486,7 @@
+ 	ieee80211_hw_set(dev, RX_INCLUDES_FCS);
+ 	ieee80211_hw_set(dev, HOST_BROADCAST_PS_BUFFERING);
+ 	ieee80211_hw_set(dev, SIGNAL_DBM);
++	ieee80211_hw_set(dev, MFP_CAPABLE);
+ 	/* Initialize rate-control variables */
+ 	dev->max_rates = 1;
+ 	dev->max_rate_tries = RETRY_COUNT;

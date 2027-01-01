@@ -29,6 +29,7 @@
 #include <linux/workqueue.h>
 #include <linux/mutex.h>
 #include <linux/device.h>
+#include <linux/thermal.h>
 
 #define FG_STATUS	0x00
 #define FG_REPCAP	0x05	/* 5 uVh / Rsense */
@@ -143,7 +144,9 @@ static void ga_exit(void)
 	of_node_put(bat_np);
 }
 
-static int ga_read(u32 chan)
+static DEFINE_MUTEX(ga_lock);	/* the ring holds one request: battery poll and board sensors take turns */
+
+static int ga_read_raw(u32 chan)
 {
 	static u8 seq;
 	u32 cmd[2], f, rd, w0, w1;
@@ -175,6 +178,70 @@ static int ga_read(u32 chan)
 	ga.ok = false;	/* no answer: never ask again */
 	pr_err("kxbatt: thermistor channel does not answer, switched off\n");
 	return -ETIMEDOUT;
+}
+
+static int ga_read(u32 chan)
+{
+	int r;
+
+	mutex_lock(&ga_lock);
+	r = ga_read_raw(chan);
+	mutex_unlock(&ga_lock);
+	return r;
+}
+
+/* v5.2: board temperatures (DT /sec_thermistor@N: channel, adc_array, temp_array in 0.1 C). Read only on request */
+static struct bd { u8 ch; const char *name; struct thermal_zone_device *tz; u32 n, x[32], y[32]; } bd[] = {
+	{ 0, "board-ap" }, { 2, "board-wifi" }, { 6, "board-nr" }, { 7, "board-lte" }, { 11, "board-flash" } };
+
+static int bd_temp(struct thermal_zone_device *tz, int *t)
+{
+	struct bd *b = thermal_zone_device_priv(tz);
+	int a = ga_read(b->ch), i;
+
+	if (a < 0)
+		return a;
+	for (i = 0; i + 1 < b->n; i++)
+		if (b->x[i + 1] > b->x[i] && a >= (int)b->x[i] && a <= (int)b->x[i + 1]) {
+			*t = 100 * ((int)b->y[i] + ((int)b->y[i + 1] - (int)b->y[i]) * (a - (int)b->x[i]) / (int)(b->x[i + 1] - b->x[i]));
+			return 0;
+		}
+	return -ERANGE;
+}
+static const struct thermal_zone_device_ops bd_ops = { .get_temp = bd_temp };
+
+static void bd_init(void)
+{
+	int i, n;
+
+	for (i = 0; ga.ok && i < ARRAY_SIZE(bd); i++) {
+		char p[32];
+		struct device_node *np;
+
+		snprintf(p, sizeof(p), "/sec_thermistor@%d", bd[i].ch);
+		np = of_find_node_by_path(p);
+		n = np ? of_property_count_u32_elems(np, "adc_array") : 0;
+		if (n > 1 && n <= 32 && !of_property_read_u32_array(np, "adc_array", bd[i].x, n) && !of_property_read_u32_array(np, "temp_array", bd[i].y, n)) {
+			bd[i].n = n;
+			bd[i].tz = thermal_tripless_zone_device_register(bd[i].name, &bd[i], &bd_ops, NULL);
+			if (IS_ERR(bd[i].tz))
+				bd[i].tz = NULL;
+			else if (thermal_zone_device_enable(bd[i].tz))
+				pr_info("kxbatt: zone %s not enabled\n", bd[i].name);
+		}
+		of_node_put(np);
+	}
+}
+
+static void bd_exit(void)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(bd); i++)
+		if (bd[i].tz) {
+			thermal_zone_device_unregister(bd[i].tz);
+			bd[i].tz = NULL;
+		}
 }
 
 /* raw value -> 0.1 C with the DT table; outside the table = broken sensor = unknown */
@@ -473,6 +540,14 @@ static int status_now(struct kxbatt *kb, int *ctype)
 	case 0x4:		/* done */
 		return POWER_SUPPLY_STATUS_FULL;
 	default:
+		if (slate) {
+			u16 c;
+
+			if (!fg16(kb, FG_CURRENT, &c) && (s16)c > 0) {
+				*ctype = POWER_SUPPLY_CHARGE_TYPE_FAST;
+				return POWER_SUPPLY_STATUS_CHARGING;
+			}
+		}
 		return POWER_SUPPLY_STATUS_NOT_CHARGING;
 	}
 }
@@ -1110,6 +1185,7 @@ static int kxbatt_probe(struct i2c_client *client)
 	apply_limits(kb);
 	INIT_DELAYED_WORK(&kb->work, kxbatt_work);
 	schedule_delayed_work(&kb->work, HZ);
+	bd_init();
 	dev_info(&client->dev, "battery: %u%% (RepSOC 0x%04x)\n", (raw + 128) / 256, raw);
 	return 0;
 }
@@ -1118,6 +1194,7 @@ static void kxbatt_remove(struct i2c_client *client)
 {
 	struct kxbatt *kb = i2c_get_clientdata(client);
 
+	bd_exit();
 	cancel_delayed_work_sync(&kb->work);
 	v5_exit(kb);
 	g_kb = NULL;

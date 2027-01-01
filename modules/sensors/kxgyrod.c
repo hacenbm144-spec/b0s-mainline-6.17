@@ -17,6 +17,24 @@
 #define Z "/sys/module/kxgyro/parameters/zero"
 #define K 0.000610865			/* rad/s per count, 35 mdps */
 static const double slope[3] = { -1.45, 0.0, -0.10 };	/* counts per degree */
+static const char *keep = "/data/kx617/modules/gyro-temp/zero.last";
+static int load(double *b, int *t)
+{
+	FILE *f = fopen(keep, "re"); int ok = f && fscanf(f, "%lf %lf %lf %d", b, b + 1, b + 2, t) == 4;
+
+	if (f) fclose(f);
+	if (!ok || fabs(b[0]) > 300 || fabs(b[1]) > 300 || fabs(b[2]) > 300 || *t < 5 || *t > 75) { b[0] = -13.25; b[1] = -6; b[2] = -1.5; *t = 38; return 0; }	/* measured 1 Jan 2027 */
+	return 1;
+}
+static void save(const double *b, int t)
+{
+	char n[200]; FILE *f; int ok;
+
+	snprintf(n, sizeof n, "%s.new", keep); f = fopen(n, "we");
+	if (!f) return;
+	ok = fprintf(f, "%.2f %.2f %.2f %d\n", b[0], b[1], b[2], t) > 0 && !fflush(f) && !fsync(fileno(f));
+	if (!fclose(f) && ok) rename(n, keep);
+}
 static double now(void) { struct timespec t; clock_gettime(CLOCK_BOOTTIME, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 static int temp(void)
 {
@@ -32,11 +50,13 @@ static int cmp(const void *a, const void *b) { double x = *(double *)a - *(doubl
 int main(int c, char **v)
 {
 	int f = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC), add = c > 1 ? atoi(v[1]) : 0;	/* test: pretend warmer */
-	char b[2048], *p; double s[3][5], base[3] = { 0 }, cur[3] = { 0 }, t_temp = 0, t_cal = 0; int n = 0, want = 0, have = 0, t0 = 0, tc = 0, sent = 0, i, r;
+	char b[2048], *p; double s[3][5], base[3] = { 0 }, cur[3] = { 0 }, t_gyro = 0, t_temp = 0, t_cal = 0; int n = 0, want = 0, have = 0, t0 = 0, tc = 0, sent = 0, i, r;
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	if (f < 0) { perror("kmsg"); return 1; }
 	lseek(f, 0, SEEK_END);
+	i = load(base, &t0); have = 1;
+	printf("%.0f start with %s zero %.1f %.1f %.1f at %d C\n", now(), i ? "the last" : "the built-in", base[0], base[1], base[2], t0);
 	for (;;) {
 		struct pollfd pf = { f, POLLIN, 0 };
 
@@ -55,6 +75,7 @@ int main(int c, char **v)
 			int a[3]; float q[3];
 
 			if (sscanf(p + 12, "%d,%d,%d,%f,%f,%f", a, a + 1, a + 2, q, q + 1, q + 2) != 6) continue;
+			t_gyro = now();
 			if (want) {
 				s[0][n] = a[0] - q[1] / K; s[1][n] = a[1] + q[0] / K; s[2][n] = a[2] - q[2] / K;
 				if (++n == 5) {
@@ -64,6 +85,7 @@ int main(int c, char **v)
 					if (fabs(base[0]) > 300 || fabs(base[1]) > 300 || fabs(base[2]) > 300) { have = 0; printf("%.0f zero out of range, ignored\n", now()); }
 					else {
 						if (!have || t0 != tc || fabs(o - base[0]) > 3) printf("%.0f own zero of the hub %.1f %.1f %.1f at %d C (we had sent %d)\n", now(), base[0], base[1], base[2], tc, sent);
+						if (!have || t0 != tc || fabs(o - base[0]) > 1) save(base, tc);
 						have = 1; t0 = tc; sent = 0;
 					}
 					want = 0;

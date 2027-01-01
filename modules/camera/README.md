@@ -17,3 +17,9 @@ Known ceiling: the camera HAL is safe at its "v7" stream configuration; wider
 port-table configurations caused DMA-overrun panics, because the SysMMU translates
 addresses but does not bounds-check writes. 4000×3000 JPEG works on all five
 sensors.
+
+## Torch and photo flash
+
+`kxflash.c` drives the LED part of the S2MPB02 camera power chip over I2C. The torch button of Android works. The photo
+flash is connected but no picture with flash has been tried. It needs `s2mpb02` from the camera stack, which is not
+included. The chip's own timer ends a flash after 500 ms, the driver again after 700 ms.

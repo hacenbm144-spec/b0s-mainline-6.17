@@ -27,6 +27,8 @@ On 6.17 nothing set the DSU clock, so it stayed where the bootloader left it and
 - **Reads the real battery temperature** through the main power chip and follows the limits of the stock device tree.
 - Switches: `tune=0` fixed limits (`ilim_ma`, `cc_ma`), `hv=0` never 9 V, `slate=1` runs from the battery with the
   cable in, for measurements.
+- **Board temperatures:** five thermal zones, `board-ap`, `board-wifi`, `board-nr`, `board-lte` and `board-flash`, read only on request.
+- Steps aside for direct charging (`fastcharge/`) with `slate=1` and `hv=0`.
 - Not tested: a really hot battery, chargers of other makers.
 
 ## kxrebootmode

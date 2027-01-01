@@ -1,0 +1,86 @@
+bcmdhd: announce SAE offload and keep the password of a WPA3 hotspot
+
+For Samsung's GPL bcmdhd driver as used on kernel 6.17 (not included here).
+The firmware does SAE itself. Without the two flags nl80211 refuses the
+password. hostapd gives it with START_AP; the firmware reads it from net_info.
+
+The last part is separate: Android also opens the chip with a vendor command,
+which does not hold the network lock, so the kernel warned in
+netdev_update_features().
+
+--- a/wl_cfg80211.c
++++ b/wl_cfg80211.c
+@@ -11339,6 +11339,13 @@
+ #if defined(WL_SAE) || defined(WL_CLIENT_SAE)
+ 	wdev->wiphy->features |= NL80211_FEATURE_SAE;
+ #endif /* WL_SAE || WL_CLIENT_SAE */
++#if defined(WL_SAE) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)) /* WPA3 hotspot */
++	/* the firmware does SAE itself: without these flags nl80211 refuses the
++	 * password for a WPA3 connection, and hostapd does not send it for a hotspot
++	 */
++	wiphy_ext_feature_set(wdev->wiphy, NL80211_EXT_FEATURE_SAE_OFFLOAD);
++	wiphy_ext_feature_set(wdev->wiphy, NL80211_EXT_FEATURE_SAE_OFFLOAD_AP);
++#endif /* WL_SAE */
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 13, 0)) && defined(BCMSUP_4WAY_HANDSHAKE)
+ 	wiphy_ext_feature_set(wdev->wiphy, NL80211_EXT_FEATURE_4WAY_HANDSHAKE_STA_PSK);
+ 	wiphy_ext_feature_set(wdev->wiphy, NL80211_EXT_FEATURE_4WAY_HANDSHAKE_STA_1X);
+--- a/wl_cfgvif.c
++++ b/wl_cfgvif.c
+@@ -3568,6 +3568,17 @@
+ 		goto fail;
+ 	}
+ 
++#if defined(WL_SAE) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)) /* WPA3 hotspot */
++	/* hostapd gives the SAE password with START_AP; wl_set_ap_passphrase() reads it from net_info */
++	if (info->crypto.sae_pwd && info->crypto.sae_pwd_len) {
++		if ((err = wl_cfg80211_set_netinfo_passphrase(cfg, dev,
++			info->crypto.sae_pwd, info->crypto.sae_pwd_len)) < 0) {
++			WL_ERR(("Failed to cache SAE passphrase, err %d\n", err));
++			goto fail;
++		}
++	}
++#endif /* WL_SAE */
++
+ 	if ((err = wl_cfg80211_bcn_validate_sec(dev, &ies,
+ 		dev_role, bssidx, info->privacy)) < 0)
+ 	{
+--- a/wl_cfgvendor.c
++++ b/wl_cfgvendor.c
+@@ -1783,7 +1783,13 @@
+ 							(char*)nla_data(data)));
+ 				}
+ 				WL_INFORM(("%s, dhd_open start\n", __FUNCTION__));
+-				ret = dhd_open(ndev);
++				{ /* WPA3 hotspot */
++					extern bool kx_open_by_vendor_cmd;
++
++					WRITE_ONCE(kx_open_by_vendor_cmd, true);
++					ret = dhd_open(ndev);
++					WRITE_ONCE(kx_open_by_vendor_cmd, false);
++				}
+ 				if (ret != BCME_OK) {
+ 					WL_INFORM(("%s, dhd_open failed\n", __FUNCTION__));
+ 					return ret;
+--- a/dhd_linux.c
++++ b/dhd_linux.c
+@@ -5925,6 +5925,9 @@
+ #endif /* DHD_FW_COREDUMP */
+ }
+ 
++bool kx_open_by_vendor_cmd;
++
++
+ int
+ dhd_open(struct net_device *net)
+ {
+@@ -6225,7 +6228,9 @@
+ #endif /* DHD_LB_TXP */
+ 		dhd->dhd_lb_candidacy_override = FALSE;
+ #endif /* DHD_LB */
+-		netdev_update_features(net);
++		/* Android opens the chip with a vendor command too, which runs without the network lock */
++		if (!READ_ONCE(kx_open_by_vendor_cmd))
++			netdev_update_features(net);
+ #ifdef DHD_PM_OVERRIDE
+ 		g_pm_override = FALSE;
+ #endif /* DHD_PM_OVERRIDE */

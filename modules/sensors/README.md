@@ -44,3 +44,6 @@ zero and temperature pairs. Tested with one game on one evening.
 insmod kxgyro.ko fn=0x$(grep -w set_gyro_cal /proc/kallsyms | cut -d' ' -f1)    # kptr_restrict must be 0 for this line
 kxgyrod &
 ```
+
+**Newer version of `kxgyrod.c`:** it saves the last zero and starts with it, so the correction works from the first second. The built-in
+start value belongs to the author's phone; on another phone the program learns its own when the phone lies still.

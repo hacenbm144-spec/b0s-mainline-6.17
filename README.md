@@ -23,15 +23,17 @@ every case works:
 | Native boot from S-Boot | works |
 | GPU (Xclipse 920) | works: RADV and Samsung's Vulkan driver; power-off between frames (IFPO) on at boot; a hang stops only the guilty program (see `modules/gpu/README.md`) |
 | Modem | mobile data, calls and SMS work, with Samsung's closed RIL on top |
-| Wi-Fi | works with the vendor `bcmdhd` driver; the PCIe link rests in L1.2 while idle (see `modules/wifi/README.md`) |
+| eSIM | a profile was downloaded, loaded as SIM 2 and deleted; calls and data over an eSIM plan not tested (see `modules/esim/README.md`) |
+| Wi-Fi | works with the vendor `bcmdhd` driver; the PCIe link rests in L1.2 while idle; WPA2 and WPA3 hotspot work (see `modules/wifi/README.md`) |
 | Audio | speaker, earpiece, microphone and call audio work |
 | Sensors | all sensors work through the hub; the gyro zero is corrected by temperature (see `modules/sensors/README.md`) |
 | NFC | reads cards; card emulation and payments not tested or left out (see `modules/nfc/README.md`) |
 | Camera | photos, zoom and video work with Samsung's camera HAL; slow motion is choppy; the camera stack is not included here |
+| Torch | works; photo flash not tested (see `modules/camera/README.md`) |
 | Video chip (MFC) | plays H.264, HEVC, VP9 and AV1 on the screen; HDR and 10-bit not tested (see `modules/video/README.md`) |
 | Bluetooth | on at boot, firmware at 4 Mbaud, music to a PC plays without dropouts; mobile calls over AirPods work (see `modules/bluetooth/README.md` and `modules/audio/bt-call/`) |
 | GPS | works, and starts by itself in the author's ROM (see `modules/gnss/README.md`) |
-| Charging | battery level, temperature limits, 9 V fast charging at about 15 W (see `modules/power/README.md`) |
+| Charging | battery level, temperature limits, 9 V charging at about 15 W; direct charging with up to 4 A into the battery from a PPS charger (see `modules/power/fastcharge/README.md`, read the warning) |
 | USB | device modes and OTG drives work; hubs and powered adapters not tested |
 | Display | 120 Hz, brightness and panel sleep work; 96 Hz works on the panel but is not connected to Android |
 | Vibration | works |
@@ -74,6 +76,8 @@ via `#include`. Taken or derived from others:
 - [JeyKul/s22u-mainline](https://github.com/JeyKul/s22u-mainline), a separate 7.3 port to the same phone:
   the idea behind `amdgpu_xclipse_compat.c`.
 - André Draszik: patch 0011 is a backport of his mainline fix.
+- Macktherealonereally: the eSIM slot switch for the Galaxy S21, used for `modules/esim`.
+- PeterCxy and contributors: OpenEUICC, the eSIM app (not included).
 - Youngmin Nam: patches 0018 and 0019, pin bank fixes for Exynos 2200
   ([v3 on the mailing list](https://lore.kernel.org/all/20251202093613.852109-3-youngmin.nam@samsung.com/)).
 - Stephen Smalley: patches 0020 to 0022 are backports of his SELinux fixes.
