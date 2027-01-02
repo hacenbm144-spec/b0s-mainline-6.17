@@ -1,0 +1,12 @@
+--- a/xf86drm.c
++++ b/xf86drm.c
+@@ -3812,6 +3812,9 @@
+ 
+ static int drmGetNodeType(const char *name)
+ {
++    if (strncmp(name, "kxrender", 8) == 0)   /* kx617: amdgpu render node hidden from the system gralloc */
++        return DRM_NODE_RENDER;
++
+     if (strncmp(name, DRM_RENDER_MINOR_NAME,
+         sizeof(DRM_RENDER_MINOR_NAME) - 1) == 0)
+         return DRM_NODE_RENDER;

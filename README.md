@@ -15,13 +15,13 @@ the rest of the hardware.
 
 ## Platform status
 
-State of 1 January 2027, seen on one physical phone with Android running on it. Each row says what was tried, not that
+State of 2 January 2027, seen on one physical phone with Android running on it. Each row says what was tried, not that
 every case works:
 
 | Subsystem | State |
 |---|---|
 | Native boot from S-Boot | works |
-| GPU (Xclipse 920) | works: RADV and Samsung's Vulkan driver; power-off between frames (IFPO) on at boot; a hang stops only the guilty program (see `modules/gpu/README.md`) |
+| GPU (Xclipse 920) | works: RADV (radv-xclipse 2.0.0) and Samsung's Vulkan driver; power-off between frames (IFPO) on at boot; a hang stops only the guilty program (see `modules/gpu/README.md`) |
 | Modem | mobile data, calls and SMS work, with Samsung's closed RIL on top |
 | eSIM | a profile was downloaded, loaded as SIM 2 and deleted; calls and data over an eSIM plan not tested (see `modules/esim/README.md`) |
 | Wi-Fi | works with the vendor `bcmdhd` driver; the PCIe link rests in L1.2 while idle; WPA2 and WPA3 hotspot work (see `modules/wifi/README.md`) |
@@ -73,6 +73,8 @@ via `#include`. Taken or derived from others:
   commands and table (`kxbl.c`), and register values and sequences named in the file headers.
 - Stock b0s device tree: the node contents in `modules/audio/*.dts` and `modules/modem/kxcp-ov.dts`.
 - AMD: `amdgpu_xclipse_ih.c` and `amdgpu_xclipse_gih.h` (see `modules/gpu/README.md`).
+- JimVulkan: [radv-xclipse](https://github.com/JimVulkan/radv-xclipse), the Vulkan driver for the Xclipse GPUs, and
+  radeonsi-xclipse. The RADV patch in `modules/gpu/patches` is a change to it.
 - [JeyKul/s22u-mainline](https://github.com/JeyKul/s22u-mainline), a separate 7.3 port to the same phone:
   the idea behind `amdgpu_xclipse_compat.c`.
 - André Draszik: patch 0011 is a backport of his mainline fix.

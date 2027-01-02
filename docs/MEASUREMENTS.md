@@ -1,4 +1,4 @@
-# Measurements on 6.17, December 2026
+# Measurements on 6.17, December 2026 and January 2027
 
 One phone, one owner. Whole-phone power from the fuel gauge unless noted. Things that brought nothing are listed too, so
 that nobody has to try them again. A difference under about 25 mW is not reliable with this method.
@@ -23,7 +23,9 @@ that nobody has to try them again. A difference under about 25 mW is not reliabl
 | 64 kB pages (mTHP) | half the page faults at an app start, but starts are not faster (within 6 ms) and apps use 2 to 6 % more memory. No gain in a game either |
 | USB block off while asleep | about 10 mW |
 | Energy model for the scheduler | under 1 %, more missed frames |
-| MGLRU, TEO idle governor | no gain seen |
+| TEO idle governor | no gain seen |
+| MGLRU | no gain in 54 app switches with 2 GB of memory filled: median 156 and 161 ms against 153 to 161. A narrow test: Android's own app compaction did most of the work, no game was tried, and `min_ttl_ms` stayed at 0 |
+| `scx_lavd` scheduler | the game was 8 % slower, 103 against 112 pictures a second: it does not read Android's hint for important threads, so the game's main thread ran 27 % of its time on small cores instead of 7 %. Two own changes put it on better cores, but it stayed slower |
 | GPU at 303 MHz for everyday use | nothing in a film, 70 mW while scrolling, but slower frames |
 | s2idle | works, no saving seen yet |
 
@@ -52,3 +54,16 @@ Without an upload beside it there is no difference. Default is CUBIC.
 
 A shooter in its training ground: 120 pictures a second, CPU 73 to 81 C, GPU 711 MHz about half busy. In a real match 89 to
 104, and 75 to 86 once the chip is over 80 C, because then the heat protection holds the GPU at 303 to 500 MHz.
+
+2 January 2027, real matches: 105 to 112 pictures a second. What helped: our own heat rule no longer holds the GPU at 500 MHz, and the
+game's pictures are compressed in memory again. A higher CPU limit made it worse.
+
+## Turning the picture
+
+A phone held sideways shows a picture that has to be turned. If the program turns it itself, it goes straight to the display:
+SurfaceFlinger needs 282 instead of 464 ms of CPU time per second, with the same GPU work. A see-through window on top
+cancelled that gain in our test. This is a test program, not yet part of a driver.
+
+## Compressed memory
+
+`lz4` unpacks about 25 % faster than `lzo-rle` and packs the same. `zstd` is much slower.

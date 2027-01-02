@@ -44,5 +44,34 @@ binaries are included.
 ## OpenGL over Vulkan (zink): memory
 
 `patches/mesa-zink-loader-context-keeps-memory.patch` is for Mesa 25.3.6. A game that loads in a second thread kept deleted
-buffers until it ended. The patch repairs that in our test program. PUBG Mobile still grows from match to match for a
-second reason that is not known yet.
+buffers until it ended. The patch repairs that in our test program.
+
+PUBG Mobile grew from match to match for a second reason: zink thought that freed pieces were still in use. With that
+repaired it stays at about 343 MB in a real match instead of 1900 MB. Mesa fixed the same thing in 26.1.2 ("zink/bo: check
+for usage before completion when reclaiming bos"), so there is no patch here: use that version or take that commit.
+
+## OpenGL over Vulkan (zink): old parts in a picture
+
+`patches/mesa-zink-wait-for-image-uploads.patch`, for Mesa 25.3.6. zink copies an upload on a separate command list, and on
+RADV nothing made the next draw wait for it. In our test every 128th upload still showed a part of the previous picture.
+With the patch: 0 of 10,400 pictures wrong.
+
+## RADV
+
+The phone runs [radv-xclipse](https://github.com/JimVulkan/radv-xclipse) v2.0.0 since 2 January 2027.
+
+- `patches/radv-2.0.0-android-on-6.17.patch`: everything this ROM changes in it. Much of it is only for this ROM: it reads the
+  buffer handles of minigbm, draws into a tiled copy where a window is linear, and offers two queues. It contains the
+  older `modules/video/patches/radv-exynos-video-formats.patch`.
+- `patches/libdrm-2.4.133-render-node-name.patch`: only if the render node is called `kxrender0`, as here.
+
+Three changes that are useful for others are proposed to that project:
+[pull request 64](https://github.com/JimVulkan/radv-xclipse/pull/64).
+
+In our tests v2.0.0 is as fast as v1.9.5: 5.13 and 6.00 ms for nine full-screen layers at 500 MHz with both. No game was
+measured with it yet.
+
+**For any driver on this kernel:** mainline `amdgpu` maps only the buffers in the submit's list. Samsung's kernel keeps imported
+buffers mapped by itself, so drivers written for it may leave them out. On 6.17 that gives page faults and a GPU hang. We met it in
+RADV and in the native OpenGL driver (radeonsi). With the list complete, radeonsi also draws correct pictures into Android
+windows here; it is not in daily use.

@@ -1,0 +1,726 @@
+diff --git a/src/amd/common/ac_gpu_info.c b/src/amd/common/ac_gpu_info.c
+index 0b728e1..ede459f 100644
+--- a/src/amd/common/ac_gpu_info.c
++++ b/src/amd/common/ac_gpu_info.c
+@@ -962,6 +962,9 @@ ac_fill_compiler_info(struct radeon_info *info, const struct drm_amdgpu_info_dev
+     * GFX6:   There is 64KB LDS per CU, but a workgroup can only use up to 32KB.
+     */
+    out->lds_size_per_workgroup = info->gfx_level >= GFX7 ? 64 * 1024 : 32 * 1024;
++   /* kx617: Samsung's driver exposes 32 KB on the 920 */
++   if (info->xclipse_model == AC_XCLIPSE_920)
++      out->lds_size_per_workgroup = 32 * 1024;
+ 
+    out->hs_offchip_workgroup_dw_size = info->hs_offchip_workgroup_dw_size;
+ 
+diff --git a/src/amd/common/ac_surface.c b/src/amd/common/ac_surface.c
+index 4d6a334..199200b 100644
+--- a/src/amd/common/ac_surface.c
++++ b/src/amd/common/ac_surface.c
+@@ -2575,7 +2575,9 @@ void ac_modifier_max_extent(const struct radeon_info *info,
+    if (info->gfx_level < GFX12 && ac_modifier_has_dcc(modifier)) {
+       bool independent_64B_blocks = AMD_FMT_MOD_GET(DCC_INDEPENDENT_64B, modifier);
+ 
+-      if (info->gfx_level >= GFX10 && !independent_64B_blocks) {
++      /* kx617 kxmaxext: Xclipse has no DCN - the Samsung DPU scans DCC through SAJC - so the DCN 4K rule does not
++       * apply. Without this, zink rejected every DCC dma-buf taller than 2560 (GL apps drew nothing). */
++      if (info->gfx_level >= GFX10 && !independent_64B_blocks && info->xclipse_model == AC_XCLIPSE_NONE) {
+          /* For 4K, DCN requires INDEPENDENT_64B_BLOCKS = 1 and MAX_COMPRESSED_BLOCK_SIZE = 64B. */
+          *width = 2560;
+          *height = 2560;
+diff --git a/src/amd/vulkan/radv_android.c b/src/amd/vulkan/radv_android.c
+index 60434fe..d88a5ea 100644
+--- a/src/amd/vulkan/radv_android.c
++++ b/src/amd/vulkan/radv_android.c
+@@ -262,6 +262,7 @@ radv_image_from_gralloc(VkDevice device_h, const VkImageCreateInfo *base_info,
+       goto fail_override;
+ 
+    image->vk.anb_memory = memory_h;
++   radv_kx_shadow_create(device, image); /* kxshadow: create-time ANB */
+    /* Don't clobber the out-parameter until success is certain. */
+    *out_image_h = image_h;
+ 
+@@ -376,7 +377,11 @@ vk_format_from_android(unsigned android_format, unsigned android_usage)
+ {
+    switch (android_format) {
+    case AHARDWAREBUFFER_FORMAT_Y8Cb8Cr8_420:
++   case 0x105: /* kx617: HAL 0x105 YCbCr_420_SP_M, Exynos hardware decoders; NV12 in our minigbm */
++   case 0x11d: /* kx617: Exynos YCbCr_420_SPN, same layout */
+       return VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
++   case 0x32315659: /* kx617: HAL_PIXEL_FORMAT_YV12 (Codec2 software decoders) */
++      return VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM;
+    case AHARDWAREBUFFER_FORMAT_IMPLEMENTATION_DEFINED:
+       if (android_usage & AHARDWAREBUFFER_USAGE_CAMERA_MASK)
+          return VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
+diff --git a/src/amd/vulkan/radv_cmd_buffer.c b/src/amd/vulkan/radv_cmd_buffer.c
+index 1ebbc0c..39e3348 100644
+--- a/src/amd/vulkan/radv_cmd_buffer.c
++++ b/src/amd/vulkan/radv_cmd_buffer.c
+@@ -9023,6 +9023,8 @@ radv_BeginCommandBuffer(VkCommandBuffer commandBuffer, const VkCommandBufferBegi
+    VkResult result = VK_SUCCESS;
+ 
+    vk_command_buffer_begin(&cmd_buffer->vk, pBeginInfo);
++   cmd_buffer->kx_n = 0; /* kxshadow */
++   cmd_buffer->kxr_n = 0; /* kxretile */
+ 
+    if (cmd_buffer->qf == RADV_QUEUE_SPARSE)
+       return result;
+@@ -9750,6 +9752,145 @@ radv_CmdPushConstants2(VkCommandBuffer commandBuffer, const VkPushConstantsInfo
+    cmd_buffer->push_constant_stages |= pPushConstantsInfo->stageFlags & ~cmd_buffer->push_constant_clean_stages;
+ }
+ 
++/* ---- kxretile (2026-11-18): display DCC made valid at the end of the command buffer ---- */
++static void
++radv_kxr_mark(struct radv_cmd_buffer *cmd_buffer, struct radv_image *img, VkImageLayout layout)
++{
++   if (!radv_image_has_display_dcc(img) || !(img->vk.usage & RADV_IMAGE_USAGE_WRITE_BITS))
++      return;
++   for (uint32_t k = 0; k < cmd_buffer->kxr_n; k++)
++      if (cmd_buffer->kxr_img[k] == img) {
++         cmd_buffer->kxr_lay[k] = layout;
++         return;
++      }
++   if (cmd_buffer->kxr_n < ARRAY_SIZE(cmd_buffer->kxr_img)) {
++      cmd_buffer->kxr_img[cmd_buffer->kxr_n] = img;
++      cmd_buffer->kxr_lay[cmd_buffer->kxr_n] = layout;
++      cmd_buffer->kxr_n++;
++   }
++}
++
++static void
++radv_kxr_publish(struct radv_cmd_buffer *cmd_buffer)
++{
++   VkCommandBuffer cb = radv_cmd_buffer_to_handle(cmd_buffer);
++   const uint32_t n = cmd_buffer->kxr_n;
++   const uint32_t qfi = cmd_buffer->vk.pool->queue_family_index;
++
++   cmd_buffer->kxr_n = 0;
++   for (uint32_t k = 0; k < n; k++) {
++      VkImageLayout lay = cmd_buffer->kxr_lay[k];
++      if (lay == VK_IMAGE_LAYOUT_UNDEFINED || lay == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
++         lay = VK_IMAGE_LAYOUT_GENERAL;
++      /* release to FOREIGN: RADV runs FCE (if needed) + DCC retile for this transition */
++      const VkImageMemoryBarrier2 rel = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
++                                         .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
++                                         .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
++                                         .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
++                                         .dstAccessMask = 0,
++                                         .oldLayout = lay,
++                                         .newLayout = lay,
++                                         .srcQueueFamilyIndex = qfi,
++                                         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT,
++                                         .image = radv_image_to_handle(cmd_buffer->kxr_img[k]),
++                                         .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
++      radv_CmdPipelineBarrier2(cb, &(VkDependencyInfo){.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
++                                                       .imageMemoryBarrierCount = 1,
++                                                       .pImageMemoryBarriers = &rel});
++   }
++}
++
++/* ---- kxshadow (2026-11-16): dirty tracking + publish ---- */
++static void
++radv_kx_mark(struct radv_cmd_buffer *cmd_buffer, struct radv_image *sh, VkImageLayout layout)
++{
++   for (uint32_t k = 0; k < cmd_buffer->kx_n; k++)
++      if (cmd_buffer->kx_img[k] == sh) {
++         cmd_buffer->kx_lay[k] = layout;
++         return;
++      }
++   if (cmd_buffer->kx_n < ARRAY_SIZE(cmd_buffer->kx_img)) {
++      cmd_buffer->kx_img[cmd_buffer->kx_n] = sh;
++      cmd_buffer->kx_lay[cmd_buffer->kx_n] = layout;
++      cmd_buffer->kx_n++;
++   } else {
++      mesa_logw("kxshadow: more than 8 shadows in one command buffer, one left unpublished");
++   }
++}
++
++static void
++radv_kx_publish(struct radv_cmd_buffer *cmd_buffer)
++{
++   VkCommandBuffer cb = radv_cmd_buffer_to_handle(cmd_buffer);
++   const uint32_t n = cmd_buffer->kx_n;
++
++   cmd_buffer->kx_n = 0;
++   for (uint32_t k = 0; k < n; k++) {
++      struct radv_image *sh = cmd_buffer->kx_img[k];
++      struct radv_image *own = sh->kx_owner;
++      VkImageLayout lay = cmd_buffer->kx_lay[k];
++      if (!own)
++         continue;
++      if (lay == VK_IMAGE_LAYOUT_UNDEFINED || lay == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
++         lay = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++      const VkImageSubresourceRange rng = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
++      const VkImageMemoryBarrier2 b0 = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
++                                        .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
++                                        .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
++                                        .dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
++                                        .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT,
++                                        .oldLayout = lay,
++                                        .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                                        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++                                        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++                                        .image = radv_image_to_handle(sh),
++                                        .subresourceRange = rng};
++      const VkMemoryBarrier2 m0 = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
++                                   .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
++                                   .srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
++                                   .dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
++                                   .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT};
++      radv_CmdPipelineBarrier2(cb, &(VkDependencyInfo){.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
++                                                       .memoryBarrierCount = 1,
++                                                       .pMemoryBarriers = &m0,
++                                                       .imageMemoryBarrierCount = 1,
++                                                       .pImageMemoryBarriers = &b0});
++      const VkImageCopy2 r = {.sType = VK_STRUCTURE_TYPE_IMAGE_COPY_2,
++                              .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
++                              .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
++                              .extent = own->vk.extent};
++      radv_CmdCopyImage2(cb, &(VkCopyImageInfo2){.sType = VK_STRUCTURE_TYPE_COPY_IMAGE_INFO_2,
++                                                 .srcImage = radv_image_to_handle(sh),
++                                                 .srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                                                 .dstImage = radv_image_to_handle(own),
++                                                 .dstImageLayout = VK_IMAGE_LAYOUT_GENERAL,
++                                                 .regionCount = 1,
++                                                 .pRegions = &r});
++      const VkMemoryBarrier2 m1 = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
++                                   .srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
++                                   .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
++                                   .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
++                                   .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
++      const VkImageMemoryBarrier2 b1 = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
++                                        .srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
++                                        .srcAccessMask = 0,
++                                        .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
++                                        .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
++                                        .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                                        .newLayout = lay,
++                                        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++                                        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++                                        .image = radv_image_to_handle(sh),
++                                        .subresourceRange = rng};
++      radv_CmdPipelineBarrier2(cb, &(VkDependencyInfo){.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
++                                                       .memoryBarrierCount = 1,
++                                                       .pMemoryBarriers = &m1,
++                                                       .imageMemoryBarrierCount = lay != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                                                       .pImageMemoryBarriers = &b1});
++      own->kx_layout = lay;
++   }
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ radv_EndCommandBuffer(VkCommandBuffer commandBuffer)
+ {
+@@ -9762,6 +9903,11 @@ radv_EndCommandBuffer(VkCommandBuffer commandBuffer)
+    if (cmd_buffer->qf == RADV_QUEUE_SPARSE)
+       return vk_command_buffer_end(&cmd_buffer->vk);
+ 
++   if (cmd_buffer->kx_n && cmd_buffer->qf == RADV_QUEUE_GENERAL) /* kxshadow */
++      radv_kx_publish(cmd_buffer);
++   if (cmd_buffer->kxr_n && cmd_buffer->qf == RADV_QUEUE_GENERAL) /* kxretile */
++      radv_kxr_publish(cmd_buffer);
++
+    radv_emit_mip_change_flush_default(cmd_buffer);
+ 
+    const bool is_gfx_or_ace = cmd_buffer->qf == RADV_QUEUE_GENERAL || cmd_buffer->qf == RADV_QUEUE_COMPUTE;
+@@ -12386,6 +12532,17 @@ radv_CmdBeginRendering(VkCommandBuffer commandBuffer, const VkRenderingInfo *pRe
+ 
+    radv_CmdSetRenderingInputAttachmentIndices(commandBuffer, &ria_info);
+ 
++   for (uint32_t kx = 0; kx < pRenderingInfo->colorAttachmentCount; kx++) { /* kxshadow: dirty */
++      VK_FROM_HANDLE(radv_image_view, kv, pRenderingInfo->pColorAttachments[kx].imageView);
++      if (kv && kv->image) /* kxretile */
++         radv_kxr_mark(cmd_buffer, kv->image, pRenderingInfo->pColorAttachments[kx].imageLayout);
++      if (kv && kv->image && kv->image->kx_owner) {
++         VkImageLayout kl = pRenderingInfo->pColorAttachments[kx].imageLayout;
++         radv_kx_mark(cmd_buffer, kv->image, kl);
++         kv->image->kx_owner->kx_layout = kl;
++      }
++   }
++
+    radv_cmd_buffer_begin_rendering(cmd_buffer, pRenderingInfo);
+ }
+ 
+@@ -18371,6 +18528,8 @@ radv_barrier(struct radv_cmd_buffer *cmd_buffer, uint32_t dep_count, const VkDep
+       for (uint32_t i = 0; i < dep_info->imageMemoryBarrierCount; i++) {
+          const VkImageMemoryBarrier2 *barrier = &dep_info->pImageMemoryBarriers[i];
+          VK_FROM_HANDLE(radv_image, image, barrier->image);
++         if (image->kx_shadow) /* kxshadow */
++            image = image->kx_shadow;
+ 
+          src_stage_mask |= barrier->srcStageMask;
+          src_flush_bits |= radv_get_src_access_flush(cmd_buffer, barrier->srcStageMask, barrier->srcAccessMask, image,
+@@ -18417,6 +18576,9 @@ radv_barrier(struct radv_cmd_buffer *cmd_buffer, uint32_t dep_count, const VkDep
+ 
+       for (uint32_t i = 0; i < dep_info->imageMemoryBarrierCount; i++) {
+          VK_FROM_HANDLE(radv_image, image, dep_info->pImageMemoryBarriers[i].image);
++         struct radv_image *kx_own = image->kx_shadow ? image : NULL; /* kxshadow */
++         if (kx_own)
++            image = image->kx_shadow;
+ 
+          const struct VkSampleLocationsInfoEXT *sample_locs_info =
+             vk_find_struct_const(dep_info->pImageMemoryBarriers[i].pNext, SAMPLE_LOCATIONS_INFO_EXT);
+@@ -18455,6 +18617,20 @@ radv_barrier(struct radv_cmd_buffer *cmd_buffer, uint32_t dep_count, const VkDep
+             dst_stencil_layout = vk_image_layout_stencil_only(dep_info->pImageMemoryBarriers[i].newLayout);
+          }
+ 
++         if (kx_own) { /* kxshadow: never presented (copied at End); keep pixels across UNDEFINED */
++            if (src_layout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR || src_layout == VK_IMAGE_LAYOUT_SHARED_PRESENT_KHR)
++               src_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++            if (dst_layout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR || dst_layout == VK_IMAGE_LAYOUT_SHARED_PRESENT_KHR)
++               dst_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++            if (src_layout == VK_IMAGE_LAYOUT_UNDEFINED && kx_own->kx_layout != VK_IMAGE_LAYOUT_UNDEFINED)
++               src_layout = kx_own->kx_layout;
++            src_qf_index = VK_QUEUE_FAMILY_IGNORED;
++            dst_qf_index = VK_QUEUE_FAMILY_IGNORED;
++            kx_own->kx_layout = dst_layout;
++            for (uint32_t kx = 0; kx < cmd_buffer->kx_n; kx++)
++               if (cmd_buffer->kx_img[kx] == image)
++                  cmd_buffer->kx_lay[kx] = dst_layout;
++         }
+          radv_handle_image_transition_separate(cmd_buffer, image, src_layout, dst_layout, src_stencil_layout,
+                                                dst_stencil_layout, src_qf_index, dst_qf_index, range, sample_locs_info);
+ 
+diff --git a/src/amd/vulkan/radv_cmd_buffer.h b/src/amd/vulkan/radv_cmd_buffer.h
+index dce7c77..f9c92ea 100644
+--- a/src/amd/vulkan/radv_cmd_buffer.h
++++ b/src/amd/vulkan/radv_cmd_buffer.h
+@@ -519,6 +519,14 @@ struct radv_cmd_buffer_queue_state {
+ struct radv_cmd_buffer {
+    struct vk_command_buffer vk;
+ 
++   /* kxshadow: shadows rendered to in this command buffer (copied to their linear owner at End) */
++   struct radv_image *kx_img[8];
++   VkImageLayout kx_lay[8];
++   uint32_t kx_n;
++   struct radv_image *kxr_img[4]; /* kxretile */
++   VkImageLayout kxr_lay[4];
++   uint32_t kxr_n;
++
+    struct {
+       struct u_trace *trace;
+       uint32_t last_cdw;
+diff --git a/src/amd/vulkan/radv_image.c b/src/amd/vulkan/radv_image.c
+index 92c956e..7d9be8e 100644
+--- a/src/amd/vulkan/radv_image.c
++++ b/src/amd/vulkan/radv_image.c
+@@ -1439,14 +1439,25 @@ radv_image_create_layout(struct radv_device *device, struct radv_image_create_in
+       /* Validate DCC offsets in modifier layout. */
+       if (plane_count == 1 && mod_info) {
+          unsigned mem_planes = ac_surface_get_nplanes(&image->planes[plane].surface);
+-         if (mod_info->drmFormatModifierPlaneCount != mem_planes) {
++         /* kx617 kxdcc1: plane-0-only description of an AMD (vendor 0x02) multi-plane modifier: use the computed
++          * metadata plane offsets (the buffer was laid out by RADV for this modifier and size). */
++         const bool kx_implicit = mod_info->drmFormatModifierPlaneCount == 1 && mem_planes > 1 && offset == 0 &&
++                                  (mod_info->drmFormatModifier >> 56) == 0x02;
++         if (kx_implicit) {
++            static bool kx_said;
++            if (!kx_said) {
++               kx_said = true;
++               mesa_logi("kx617 kxdcc1: modifier 0x%" PRIx64 " given 1 plane, using computed offsets for %u planes",
++                         mod_info->drmFormatModifier, mem_planes);
++            }
++         } else if (mod_info->drmFormatModifierPlaneCount != mem_planes) {
+             if (ac_xclipse_log_level() >= 1)
+                mesa_logi("[ANB-FAIL] plane count mismatch: modifier says %u, surface has %u",
+                          mod_info->drmFormatModifierPlaneCount, mem_planes);
+             return VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT;
+          }
+ 
+-         for (unsigned i = 1; i < mem_planes; ++i) {
++         for (unsigned i = 1; !kx_implicit && i < mem_planes; ++i) {
+             if (ac_surface_get_plane_offset(pdev->info.gfx_level, &image->planes[plane].surface, i, 0) !=
+                 mod_info->pPlaneLayouts[i].offset)
+                return VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT;
+@@ -1504,6 +1515,12 @@ radv_destroy_image(struct radv_device *device, const VkAllocationCallbacks *pAll
+    if ((image->vk.create_flags & VK_IMAGE_CREATE_2_SPARSE_BINDING_BIT_KHR) && image->bindings[0].bo)
+       radv_bo_destroy(device, &image->vk.base, image->bindings[0].bo);
+ 
++   if (image->kx_shadow) { /* kxshadow */
++      radv_destroy_image(device, NULL, image->kx_shadow);
++      radv_free_memory(device, NULL, radv_device_memory_from_handle(image->kx_shadow_mem));
++      image->kx_shadow = NULL;
++   }
++
+    if (image->xclipse_bc6h_alt) {
+       radv_destroy_image(device, NULL, image->xclipse_bc6h_alt);
+       radv_free_memory(device, NULL, radv_device_memory_from_handle(image->xclipse_bc6h_alt_mem));
+@@ -2232,6 +2249,91 @@ radv_xclipse_fmt96_host_refresh(struct radv_image *image)
+    }
+ }
+ 
++/* ---- kx617 kxshadow (2026-11-16, hacenbm144) ---- */
++#if DETECT_OS_ANDROID
++#include <sys/system_properties.h>
++#endif
++static bool
++radv_kx_shadow_enabled(void)
++{
++   static int cached = -1;
++   if (cached < 0) {
++      cached = 1;
++#if DETECT_OS_ANDROID
++      char v[PROP_VALUE_MAX] = {0};
++      if (__system_property_get("debug.radv_kx_shadow", v) > 0 && v[0] == '0')
++         cached = 0;
++#endif
++   }
++   return cached;
++}
++
++void
++radv_kx_shadow_create(struct radv_device *device, struct radv_image *image)
++{
++   const struct radv_physical_device *pdev = radv_device_physical(device);
++
++   if (!radv_kx_shadow_enabled() || image->kx_shadow || image->kx_owner || image->plane_count != 1 ||
++       !image->planes[0].surface.is_linear || !(image->vk.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
++       image->vk.image_type != VK_IMAGE_TYPE_2D || image->vk.samples != 1 || image->vk.mip_levels != 1 ||
++       image->vk.array_layers != 1 || vk_format_is_depth_or_stencil(image->vk.format) ||
++       (uint64_t)image->vk.extent.width * image->vk.extent.height < 256 * 256)
++      return;
++
++   const VkImageCreateInfo info = {
++      .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
++      .flags = (VkImageCreateFlags)image->vk.create_flags &
++               (VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT),
++      .imageType = VK_IMAGE_TYPE_2D,
++      .format = image->vk.format,
++      .extent = image->vk.extent,
++      .mipLevels = 1,
++      .arrayLayers = 1,
++      .samples = VK_SAMPLE_COUNT_1_BIT,
++      .tiling = VK_IMAGE_TILING_OPTIMAL,
++      .usage = ((VkImageUsageFlags)image->vk.usage &
++                (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
++                 VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)) |
++               VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
++      .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++   };
++   const VkDevice _device = radv_device_to_handle(device);
++   VkImage sh_h;
++   if (radv_image_create(_device, &(struct radv_image_create_info){.vk_info = &info}, NULL, &sh_h, true) != VK_SUCCESS)
++      return;
++   struct radv_image *sh = radv_image_from_handle(sh_h);
++
++   uint32_t type = UINT32_MAX;
++   for (uint32_t i = 0; i < pdev->memory_properties.memoryTypeCount && type == UINT32_MAX; i++)
++      if (pdev->memory_properties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
++         type = i;
++   VkDeviceMemory mem = VK_NULL_HANDLE;
++   if (type == UINT32_MAX ||
++       radv_alloc_memory(device,
++                         &(VkMemoryAllocateInfo){.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++                                                 .allocationSize = align64(sh->size, sh->alignment),
++                                                 .memoryTypeIndex = type},
++                         NULL, &mem, true) != VK_SUCCESS) {
++      radv_destroy_image(device, NULL, sh);
++      return;
++   }
++   if (radv_BindImageMemory2(_device, 1,
++                             &(VkBindImageMemoryInfo){.sType = VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO,
++                                                      .image = sh_h,
++                                                      .memory = mem}) != VK_SUCCESS) {
++      radv_free_memory(device, NULL, radv_device_memory_from_handle(mem));
++      radv_destroy_image(device, NULL, sh);
++      return;
++   }
++   sh->kx_owner = image;
++   image->kx_shadow = sh;
++   image->kx_shadow_mem = mem;
++   image->kx_layout = VK_IMAGE_LAYOUT_UNDEFINED;
++   mesa_logi("kxshadow: %ux%u fmt %d usage 0x%x ext 0x%x -> tiled shadow (%llu KiB)", image->vk.extent.width,
++             image->vk.extent.height, image->vk.format, (unsigned)image->vk.usage,
++             (unsigned)image->vk.external_handle_types, (unsigned long long)(sh->size >> 10));
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ radv_DestroyImage(VkDevice _device, VkImage _image, const VkAllocationCallbacks *pAllocator)
+ {
+@@ -2360,6 +2462,13 @@ radv_BindImageMemory2(VkDevice _device, uint32_t bindInfoCount, const VkBindImag
+       const uint64_t addr = radv_buffer_get_va(mem->bo);
+ 
+       radv_bind_image_memory(device, image, bind_idx, mem->bo, addr, offset, reqs.memoryRequirements.size);
++#if DETECT_OS_ANDROID
++      /* kxshadow: AHB imports (HWUI, SurfaceFlinger) and deferred ANB swapchain images */
++      if (!image->kx_shadow &&
++          ((image->vk.external_handle_types & VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID) ||
++           image->vk.anb_memory != VK_NULL_HANDLE))
++         radv_kx_shadow_create(device, image);
++#endif
+ 
+       /* Force buffer_set_metadata for image BOs on GFX10.3 (normally GFX12 only, for DCC): the
+        * texture unit needs the tiling/swizzle info for image_store/image_load addressing.
+diff --git a/src/amd/vulkan/radv_image.h b/src/amd/vulkan/radv_image.h
+index 205cdc4..a75d757 100644
+--- a/src/amd/vulkan/radv_image.h
++++ b/src/amd/vulkan/radv_image.h
+@@ -86,6 +86,12 @@ struct radv_image {
+     * into the image, host image copies and host-write barriers refresh it (radv_xclipse_fmt96_*). */
+    struct radv_image *xclipse_fmt96;
+    VkDeviceMemory xclipse_fmt96_mem;
++   /* kx617 kxshadow: a linear renderable AHB/ANB image renders into this hidden tiled image (kx_shadow); the shadow
++    * points back at it (kx_owner). kx_layout = the shadow's last known layout. */
++   struct radv_image *kx_shadow;
++   struct radv_image *kx_owner;
++   VkDeviceMemory kx_shadow_mem;
++   VkImageLayout kx_layout;
+    struct radv_image_plane planes[0];
+ };
+ 
+@@ -476,6 +482,7 @@ VkResult radv_image_create_layout(struct radv_device *device, struct radv_image_
+                                   const struct VkImageDrmFormatModifierExplicitCreateInfoEXT *mod_info,
+                                   const struct VkVideoProfileListInfoKHR *profile_list, struct radv_image *image);
+ 
++void radv_kx_shadow_create(struct radv_device *device, struct radv_image *image); /* kxshadow */
+ VkResult radv_image_create(VkDevice _device, const struct radv_image_create_info *info,
+                            const VkAllocationCallbacks *alloc, VkImage *pImage, bool is_internal);
+ 
+diff --git a/src/amd/vulkan/radv_image_view.c b/src/amd/vulkan/radv_image_view.c
+index fc45eab..a96c1e5 100644
+--- a/src/amd/vulkan/radv_image_view.c
++++ b/src/amd/vulkan/radv_image_view.c
+@@ -579,6 +579,10 @@ radv_image_view_init(struct radv_image_view *iview, struct radv_device *device,
+    const struct radv_physical_device *pdev = radv_device_physical(device);
+    uint32_t plane_count = 1;
+    bool bc4_on_bc3 = false;
++   /* kxshadow: the app's views render and sample the tiled shadow; RADV's internal (meta) views keep the real
++    * image, so the publish copy writes the linear buffer */
++   if (image->kx_shadow && extra_create_info && extra_create_info->from_client)
++      image = image->kx_shadow;
+ 
+    const struct VkImageViewSlicedCreateInfoEXT *sliced_3d =
+       vk_find_struct_const(pCreateInfo->pNext, IMAGE_VIEW_SLICED_CREATE_INFO_EXT);
+diff --git a/src/amd/vulkan/radv_physical_device.c b/src/amd/vulkan/radv_physical_device.c
+index 4627f35..b9bb8c3 100644
+--- a/src/amd/vulkan/radv_physical_device.c
++++ b/src/amd/vulkan/radv_physical_device.c
+@@ -2293,7 +2293,7 @@ radv_get_physical_device_properties(struct radv_physical_device *pdev)
+       .maxFragmentDualSrcAttachments = 1,
+       .maxFragmentCombinedOutputResources = max_descriptor_set_size,
+       .maxComputeSharedMemorySize = pdev->info.compiler_info.lds_size_per_workgroup,
+-      .maxComputeWorkGroupCount = {4294967295, 65535, 65535},
++      .maxComputeWorkGroupCount = {pdev->info.xclipse_model == AC_XCLIPSE_920 ? 65535 : 4294967295, 65535, 65535}, /* kx617: as Samsung */
+       .maxComputeWorkGroupInvocations = 1024,
+       .maxComputeWorkGroupSize = {1024, 1024, 1024},
+       .subPixelPrecisionBits = 8,
+@@ -3650,7 +3650,7 @@ radv_get_physical_device_queue_family_properties(struct radv_physical_device *pd
+             VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT | VK_QUEUE_SPARSE_BINDING_BIT;
+          *pQueueFamilyProperties[idx] = (VkQueueFamilyProperties){
+             .queueFlags = gfx_flags | radv_queue_family_protected_flag(pdev, RADV_QUEUE_GENERAL),
+-            .queueCount = 1,
++            .queueCount = pdev->info.pci_id == 0x73a0 ? 2 : 1, /* kx617: Android hwui needs 2 */
+             .timestampValidBits = 64,
+             .minImageTransferGranularity = (VkExtent3D){1, 1, 1},
+          };
+diff --git a/src/amd/vulkan/radv_queue.c b/src/amd/vulkan/radv_queue.c
+index f5c62a9..92c4fd8 100644
+--- a/src/amd/vulkan/radv_queue.c
++++ b/src/amd/vulkan/radv_queue.c
+@@ -34,6 +34,27 @@
+ 
+ #ifdef __ANDROID__
+ #include <sys/system_properties.h>
++
++/* kx617 (2026-11-26): the IFPO guard is only needed on the sgpu (5.10) kernel. Mainline 6.17 amdgpu has no
++ * inter-frame power-off, and the guard stops GPU perfcounters for every process. Opt-in:
++ * RADV_XCLIPSE_IFPOGUARD=1 or debug.radv_xclipse_ifpoguard=1. */
++#include <stdlib.h>
++#ifdef __ANDROID__
++#include <sys/system_properties.h>
++#endif
++static bool
++kx_ifpo_guard_enabled(void)
++{
++   const char *e = getenv("RADV_XCLIPSE_IFPOGUARD");
++   if (e && *e)
++      return e[0] == '1';
++#ifdef __ANDROID__
++   char v[PROP_VALUE_MAX] = {0};
++   if (__system_property_get("debug.radv_xclipse_ifpoguard", v) > 0)
++      return v[0] == '1';
++#endif
++   return false;
++}
+ #endif
+ 
+ enum radeon_ctx_priority
+@@ -1033,7 +1054,7 @@ radv_emit_graphics(struct radv_device *device, struct radv_cmd_stream *cs)
+     * refuses to power off while CP_PERFMON_CNTL bits [7:0] are nonzero, so keep the perfmon block
+     * in STOP_COUNTING. The preamble re-arms it every submit. May distort
+     * VK_KHR_performance_query across submits. */
+-   if (pdev->info.gfx11_shader_core) {
++   if (pdev->info.gfx11_shader_core && kx_ifpo_guard_enabled()) {
+       ac_pm4_set_reg(pm4, R_036020_CP_PERFMON_CNTL,
+                      S_036020_PERFMON_STATE(V_036020_CP_PERFMON_STATE_STOP_COUNTING));
+       RADV_LOGI("[QUEUE] IFPO guard armed (CP_PERFMON_CNTL=STOP_COUNTING blocks inter-frame power off)");
+diff --git a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c
+index 3f5836c..6a45f18 100644
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c
+@@ -1575,7 +1575,7 @@ radv_amdgpu_winsys_bo_from_fd(struct radeon_winsys *_ws, int fd, unsigned priori
+    /* Treat imported dma-bufs as resident and never list them per submit, like the vendor driver.
+     * Listing them made the kernel bind them at submit, and the cold bind's ENG17 flush reset the
+     * phone. is_local makes make_resident return early and radv_cs_add_buffer skip it. */
+-   if (ws->info.pci_id == 0x73a0)
++   if (ws->info.pci_id == 0x73a0 && ws->info.drm_minor < 60)	/* sgpu only; mainline amdgpu must list imports */
+       bo->base.is_local = true;
+ 
+    bo->cpu_map = NULL;
+diff --git a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
+index 0559a55..2ab8ce7 100644
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
+@@ -1179,7 +1179,7 @@ radv_amdgpu_winsys_cs_submit_internal(struct radv_amdgpu_ctx *ctx, int queue_idx
+    struct radv_amdgpu_cs_request request = {
+       .ip_type = last_cs->hw_ip,
+       .ip_instance = 0,
+-      .ring = queue_idx,
++      .ring = ctx->ws->info.pci_id == 0x73a0 ? 0 : queue_idx, /* kx617: one kernel ring per IP */
+       .handles = handles,
+       .num_handles = num_handles,
+       .ibs = ibs,
+diff --git a/src/util/u_gralloc/u_gralloc_fallback.c b/src/util/u_gralloc/u_gralloc_fallback.c
+index 6cd41bc..bba7cc9 100644
+--- a/src/util/u_gralloc/u_gralloc_fallback.c
++++ b/src/util/u_gralloc/u_gralloc_fallback.c
+@@ -24,6 +24,7 @@
+ #include <linux/dma-buf.h>
+ #include <inttypes.h>
+ #include <string.h>
++#include <stdint.h>
+ 
+ struct fallback_gralloc {
+    struct u_gralloc base;
+@@ -325,6 +326,66 @@ samsung_gralloc_get_buffer_info(struct u_gralloc_buffer_handle *hnd,
+ }
+ #endif /* HAS_SAMSUNG_GRALLOC */
+ 
++
++/* kx617: minigbm cros_gralloc_handle (packed), see external/minigbm/cros_gralloc/cros_gralloc_handle.h */
++#define KX_CROS_MAGIC 0xABCDDCBA
++static int
++kx_cros_yuv_info(struct u_gralloc_buffer_handle *hnd,
++                 struct u_gralloc_buffer_basic_info *out)
++{
++   const native_handle_t *h = hnd->handle;
++   const uint8_t *base = (const uint8_t *)h->data;
++   int total = (h->numFds + h->numInts) * 4;
++   /* try DRV_MAX_FDS = 5 (current) and 4 (older minigbm) */
++   for (int nfds = 5; nfds >= 4; nfds--) {
++      int o_str = nfds * 4, o_off = o_str + 16, o_sz = o_off + 16;
++      int o_w = o_sz + 16 + 4, o_h = o_w + 4, o_fmt = o_h + 4;
++      int o_magic = o_fmt + 4 + 4 + 8 + 8;
++      int o_np = o_magic + 4 + 4 + 4 + 8;
++      uint32_t magic, fmt, np, strides[4], offsets[4];
++      if (o_np + 4 > total)
++         continue;
++      memcpy(&magic, base + o_magic, 4);
++      if (magic != KX_CROS_MAGIC)
++         continue;
++      memcpy(&fmt, base + o_fmt, 4);
++      memcpy(&np, base + o_np, 4);
++      memcpy(strides, base + o_str, 16);
++      memcpy(offsets, base + o_off, 16);
++      if (np < 2 || np > 3)
++         return -EINVAL;
++      switch (fmt) {
++      case DRM_FORMAT_YVU420:
++      case fourcc_code('9', '9', '9', '7'): /* DRM_FORMAT_YVU420_ANDROID (minigbm private) */
++         out->drm_fourcc = DRM_FORMAT_YUV420; /* kx617 radv: same memory, U plane first */
++         { uint32_t t = strides[1]; strides[1] = strides[2]; strides[2] = t;
++           t = offsets[1]; offsets[1] = offsets[2]; offsets[2] = t; }
++         break;
++      case DRM_FORMAT_YUV420:
++         out->drm_fourcc = DRM_FORMAT_YUV420;
++         break;
++      case DRM_FORMAT_NV12:
++         out->drm_fourcc = DRM_FORMAT_NV12;
++         break;
++      case DRM_FORMAT_NV21:
++         out->drm_fourcc = DRM_FORMAT_NV21;
++         break;
++      default:
++         mesa_logw("kx617: cros handle YUV fourcc %08x not handled", fmt);
++         return -EINVAL;
++      }
++      out->modifier = DRM_FORMAT_MOD_INVALID;
++      out->num_planes = np;
++      for (unsigned i = 0; i < np; i++) {
++         out->fds[i] = h->data[0]; /* kx617: one dma-buf, per-plane fds are dups */
++         out->strides[i] = strides[i];
++         out->offsets[i] = offsets[i];
++      }
++      return 0;
++   }
++   return -EINVAL;
++}
++
+ static int
+ fallback_gralloc_get_yuv_info(struct u_gralloc *gralloc,
+                               struct u_gralloc_buffer_handle *hnd,
+@@ -342,7 +403,11 @@ fallback_gralloc_get_yuv_info(struct u_gralloc *gralloc,
+       return -EINVAL;
+ 
+    if (!gr_mod || !gr_mod->lock_ycbcr) {
+-      return -EINVAL;
++      /* kx617: no gralloc0 module - read the layout from the minigbm handle */
++      ret = kx_cros_yuv_info(hnd, out);
++      if (ret && hnd->hal_format == HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED)
++         return -EAGAIN;
++      return ret;
+    }
+ 
+    memset(&ycbcr, 0, sizeof(ycbcr));
+@@ -610,6 +675,41 @@ arm_gralloc_get_buffer_info(struct u_gralloc_buffer_handle *hnd,
+    return 0;
+ }
+ 
++/* minigbm cros_gralloc_handle (kx617 slot-B system: mapper.minigbm_gd). */
++#define CROS_HND_MAGIC_NEW 0xABCDDCBA
++#define CROS_HND_MAGIC_OLD 0xABCDEFAB
++#define CROS_HND_STRIDES   5
++#define CROS_HND_OFFSETS   9
++#define CROS_HND_FORMAT    20
++#define CROS_HND_MODIFIER  22
++#define CROS_HND_MAGIC     26
++#define CROS_HND_NPLANES   31
++static int
++minigbm_gralloc_get_buffer_info(struct u_gralloc_buffer_handle *hnd,
++                                struct u_gralloc_buffer_basic_info *out)
++{
++   const native_handle_t *handle = hnd->handle;
++   const int *h = handle->data;
++   if (handle->numFds + handle->numInts <= CROS_HND_NPLANES ||
++       ((uint32_t)h[CROS_HND_MAGIC] != CROS_HND_MAGIC_NEW && (uint32_t)h[CROS_HND_MAGIC] != CROS_HND_MAGIC_OLD))
++      return -ENOENT;
++   int np = h[CROS_HND_NPLANES];
++   if (np < 1 || np > 4 || h[0] < 0)
++      return -EINVAL;
++   uint64_t mod = (uint64_t)(uint32_t)h[CROS_HND_MODIFIER] | ((uint64_t)(uint32_t)h[CROS_HND_MODIFIER + 1] << 32);
++   out->drm_fourcc = (uint32_t)h[CROS_HND_FORMAT];
++   if (out->drm_fourcc == fourcc_code('9', '9', '9', '7')) /* kx617: YVU420_ANDROID */
++      out->drm_fourcc = DRM_FORMAT_YVU420; /* same Y,V,U layout; lets vk_android swap U/V for G8_B8_R8 */
++   out->modifier = mod == DRM_FORMAT_MOD_INVALID ? DRM_FORMAT_MOD_LINEAR : mod;
++   out->num_planes = np;
++   for (int i = 0; i < np; i++) {
++      out->fds[i] = h[i] >= 0 ? h[i] : h[0];
++      out->strides[i] = h[CROS_HND_STRIDES + i];
++      out->offsets[i] = h[CROS_HND_OFFSETS + i];
++   }
++   return 0;
++}
++
+ static int
+ fallback_gralloc_get_buffer_info(struct u_gralloc *gralloc,
+                                  struct u_gralloc_buffer_handle *hnd,
+@@ -622,6 +722,10 @@ fallback_gralloc_get_buffer_info(struct u_gralloc *gralloc,
+    if (hnd->handle->numFds == 0)
+       return -EINVAL;
+ 
++   int cros_ret = minigbm_gralloc_get_buffer_info(hnd, out);
++   if (cros_ret != -ENOENT)
++      return cros_ret;
++
+ #ifdef HAS_SAMSUNG_GRALLOC
+    int sec_ret = samsung_gralloc_get_buffer_info(hnd, out);
+    if (sec_ret != -ENOENT)
